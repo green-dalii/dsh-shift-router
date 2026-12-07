@@ -66,6 +66,7 @@ export function createRouterState(): RouterState {
     decided: false,
     carrier: null,
     presetWritten: null,
+    presetTier: null,
     sessionRoute: null,
     released: false,
     selectFailureReported: false,

@@ -601,6 +601,15 @@ export interface RouterState {
    */
   presetWritten: { provider: string; model: string; reasoningEffort?: string } | null
   /**
+   * The tier the PRE-SET wrote for the step that is about to run, or `null`.
+   *
+   * On a `select` carrier this is the tier that actually serves the step, which
+   * is not necessarily `currentTier`: `currentTier` follows the Judge's verdict
+   * (§2.1) while the step's model was snapshotted earlier. SPEC §7.1 condition 4
+   * needs the former, so it is recorded rather than re-derived.
+   */
+  presetTier: Tier | null
+  /**
    * The session's OWN selection, captured before the router first overwrote it.
    *
    * A release must put the turn back on this route — "as if the plugin were not

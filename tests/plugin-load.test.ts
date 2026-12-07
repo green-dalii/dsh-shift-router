@@ -81,18 +81,21 @@ function harnessContext(
   const commands = extra.commands as { register?: (definition: never) => () => void } | undefined
   ctx.provide('commands', { register: commands?.register ?? (() => () => undefined) })
   ctx.provide('agents', { get: () => undefined })
+  const promptOverride = extra.systemPrompt as
+    | { section?: (section: { name: string; order: number }) => () => void; variable?: (name: string) => () => void }
+    | undefined
   ctx.provide('systemPrompt', {
-    section: (section: { name: string; order: number }) => {
+    section: promptOverride?.section ?? ((section: { name: string; order: number }) => {
       prompt.sections.push({ name: section.name, order: section.order })
       return () => undefined
-    },
-    variable: (name: string) => {
+    }),
+    variable: promptOverride?.variable ?? ((name: string) => {
       prompt.variables.push(name)
       return () => undefined
-    },
+    }),
   })
   for (const [name, value] of Object.entries(extra)) {
-    if (name !== 'tools' && name !== 'commands') ctx.provide(name, value)
+    if (name !== 'tools' && name !== 'commands' && name !== 'systemPrompt') ctx.provide(name, value)
   }
   return { ctx, prompt }
 }
@@ -964,5 +967,261 @@ describe('a released turn runs on the session own model (SPEC §2 step 2)', () =
     expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
     insert(ctx, agent)
     expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+  })
+})
+
+/**
+ * SPEC §7.1 condition 4 — "there is no config knob that can force the
+ * orchestrator prompt onto a non-Smart run."
+ *
+ * The `select` carrier breaks the assumption that gate was written on. The gate
+ * reads `decisionTier`, which is what the Judge decided; but the step that
+ * actually runs is the one the synchronous PRE-SET wrote, because the loop had
+ * already snapshotted it. A session sitting on Fast whose Judge says "smart"
+ * therefore enters orchestration while the step still runs on Fast — the CTO
+ * prompt lands on a cheap model, which is exactly what condition 4 promises can
+ * never happen.
+ */
+describe('orchestration never starts on a Fast run (SPEC §7.1 condition 4)', () => {
+  function selectableAgent() {
+    let selection: { provider: string; model: string } | undefined
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, selected: () => selection }
+  }
+
+  /**
+   * A context with a working Judge and the delegate tool.
+   *
+   * The orchestrator prompt is a section whose text is a FUNCTION evaluated at
+   * render time, so capturing the registration would pass in both cases. The
+   * capture below keeps the section and asks it to render for the agent, which
+   * is the same call the harness makes.
+   */
+  function orchestratingContext(tierAnswer: 'fast' | 'smart') {
+    const sections = new Map<string, { text: (context: { agent?: Agent }) => string }>()
+    const { ctx } = harnessContext({
+      subagents: {
+        startActivation: async () => ({
+          childId: 'child',
+          result: Promise.resolve({ output: [], stopReason: 'completed' }),
+          dispose: async () => undefined,
+        }),
+      },
+      systemPrompt: {
+        section: (section: { name: string; text?: (context: { agent?: Agent }) => string }) => {
+          sections.set(section.name, { text: section.text ?? (() => '') })
+          return () => undefined
+        },
+        variable: () => () => undefined,
+      },
+    }, {
+      stream: async function* stream() {
+        const answer = JSON.stringify({ tier: tierAnswer, confidence: 0.95, reason: 'probe', orchestrate: true })
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'text-delta', index: 0, text: answer }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    }, {
+      register: () => () => undefined,
+      get: (name: string) => (name === 'delegate' ? { name: 'delegate' } : undefined),
+    })
+    /** Render the orchestrator section the way the harness would. */
+    const orchestratorText = (agent: Agent): string =>
+      sections.get('shift-router:orchestrator')?.text({ agent }) ?? ''
+    return { ctx, orchestratorText }
+  }
+
+  function insert(ctx: Context, agent: Agent): void {
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'refactor the router' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+  }
+
+  it('does not enter orchestration when the step runs Fast, even if the Judge says smart', async () => {
+    const { ctx, orchestratorText } = orchestratingContext('smart')
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      // The pre-set writes Fast for the step, so the step RUNS Fast.
+      routing: { mode: 'auto', initialTier: 'fast' },
+      orchestration: { mode: 'auto' },
+    })
+    const { agent, selected } = selectableAgent()
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-fast' })
+    await ctx.waterfall(
+      'agent/pre-step',
+      {
+        agent,
+        messages: [createUserMessage({
+          content: [{ type: 'text', text: 'refactor the router' }],
+          source: { kind: 'user' },
+        })],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+    // The Judge said Smart, but this step is running Fast. The CTO prompt must
+    // NOT be active — SPEC §7.1 condition 4 promises exactly this.
+    expect(orchestratorText(agent)).toBe('')
+  })
+
+  it('enters orchestration when the step really runs Smart', async () => {
+    const { ctx, orchestratorText } = orchestratingContext('smart')
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto', initialTier: 'smart' },
+      orchestration: { mode: 'auto' },
+    })
+    const { agent, selected } = selectableAgent()
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+    const decision = await ctx.waterfall(
+      'agent/pre-step',
+      {
+        agent,
+        messages: [createUserMessage({
+          content: [{ type: 'text', text: 'refactor the router' }],
+          source: { kind: 'user' },
+        })],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+    expect(decision.kind).toBe('enter')
+    expect(orchestratorText(agent)).toContain('CTO')
+  })
+})
+
+/**
+ * `state.presetTier` is a per-step fact and must not leak into the next turn.
+ *
+ * The pre-set skips writing when it cannot resolve a route, when routing is
+ * released, and when the route already matches. In each case the tier recorded
+ * for the PREVIOUS step would still be sitting there, and the orchestration gate
+ * (SPEC §7.1 condition 4) would read a stale answer for a step the pre-set never
+ * decided.
+ */
+describe('the recorded preset tier does not leak across turns', () => {
+  function selectableAgent() {
+    let selection: { provider: string; model: string } | undefined
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, selected: () => selection }
+  }
+
+  function insert(ctx: Context, agent: Agent): void {
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'refactor the router' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+  }
+
+  async function driveTurn(ctx: Context, agent: Agent, turn: number) {
+    return ctx.waterfall(
+      'agent/pre-step',
+      {
+        agent,
+        messages: [createUserMessage({
+          content: [{ type: 'text', text: 'refactor the router' }],
+          source: { kind: 'user' },
+        })],
+        turn,
+        step: 1,
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+  }
+
+  it('a turn whose pre-set wrote nothing does not inherit the previous tier', async () => {
+    const sections = new Map<string, { text: (context: { agent?: Agent }) => string }>()
+    const { ctx } = harnessContext({
+      subagents: {
+        startActivation: async () => ({
+          childId: 'child',
+          result: Promise.resolve({ output: [], stopReason: 'completed' }),
+          dispose: async () => undefined,
+        }),
+      },
+      systemPrompt: {
+        section: (section: { name: string; text?: (context: { agent?: Agent }) => string }) => {
+          sections.set(section.name, { text: section.text ?? (() => '') })
+          return () => undefined
+        },
+        variable: () => () => undefined,
+      },
+    }, {
+      // Fast on turn 1, then Smart on turn 2.
+      stream: (function () {
+        let call = 0
+        return async function* stream() {
+          const tier = call === 0 ? 'fast' : 'smart'
+          call += 1
+          const answer = JSON.stringify({ tier, confidence: 0.95, reason: 'probe', orchestrate: true })
+          yield { type: 'text-delta', index: 0, text: answer }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }
+      })(),
+    }, {
+      register: () => () => undefined,
+      get: (name: string) => (name === 'delegate' ? { name: 'delegate' } : undefined),
+    })
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto', initialTier: 'fast' },
+      orchestration: { mode: 'auto' },
+    })
+    const { agent } = selectableAgent()
+    insert(ctx, agent)
+    await driveTurn(ctx, agent, 1)
+    // Turn 1 ran Fast, so the gate must have refused a CTO run.
+    const afterTurn1 = sections.get('shift-router:orchestrator')?.text({ agent }) ?? ''
+    insert(ctx, agent)
+    await driveTurn(ctx, agent, 2)
+    // Turn 2 is Smart and orchestration was released at the turn boundary, so
+    // this turn's own gate decides — not turn 1's leftover.
+    const afterTurn2 = sections.get('shift-router:orchestrator')?.text({ agent }) ?? ''
+    expect(afterTurn1).toBe('')
+    expect(afterTurn2).toContain('CTO')
   })
 })

@@ -626,6 +626,10 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     }
     if (selectStepRoute(agent, state, route, 'pre-set')) {
       state.presetWritten = routeOf(route)
+      // The tier that will SERVE the next step. Recorded separately from
+      // `currentTier` because that one follows the Judge's verdict, while this
+      // step's model was already snapshotted (SPEC §2.3, §7.1 condition 4).
+      state.presetTier = route.tier
       applyModelSwitch(route, state)
     }
   })
@@ -756,6 +760,7 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
         }
       }
       state.presetWritten = null
+      state.presetTier = null
       vlog(
         'decision: RELEASE — every judge rung failed, so this turn runs on the ' +
           'session\'s own model (no switch, no orchestration)',
@@ -809,8 +814,21 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // the third precondition, because the Harness `subagent` tool returns before
     // the worker result exists (SPEC §7.1, §7.6).
     const delegateAvailable = ctx.tools.get(DELEGATE_TOOL) !== undefined
+    // SPEC §7.1 condition 4 promises the CTO prompt never lands on a non-Smart
+    // RUN. That gate was written against `decisionTier`, which is what the Judge
+    // decided — and on a `request` carrier that is also what runs, because the
+    // wire is replaced later in the same step. On a `select` carrier it is not:
+    // the step's model was snapshotted from the PRE-SET, so the Judge's `smart`
+    // verdict reaches only the next step. Gating on the verdict alone would
+    // start a CTO run on a Fast step, so the tier that actually serves this
+    // step must agree before the orchestrator prompt is switched on.
+    // Consumed, not carried forward: the pre-set records the tier that serves
+    // THIS step's request, and a turn whose pre-set wrote nothing must not
+    // inherit the previous turn's answer (SPEC §2.3, §7.1 condition 4).
+    const runTier = selectCarrier ? (state.presetTier ?? result.decisionTier) : result.decisionTier
+    state.presetTier = null
     const orchestrationDecision = {
-      decisionTier: result.decisionTier,
+      decisionTier: runTier,
       held: result.held,
       judgeTier: judgeResult.tier,
     }

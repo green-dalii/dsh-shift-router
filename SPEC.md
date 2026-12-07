@@ -306,6 +306,15 @@ So the router uses two channels:
    on the pre-set tier, which makes per-turn routing behave as **session-level**
    routing on this carrier.
 
+**Orchestration entry reads the tier that actually runs (§7.1 condition 4).** On
+a `request` carrier `decisionTier` and the running tier are the same fact,
+because the wire is replaced later in the same step. On a `select` carrier they
+are not: the step's model was snapshotted from the pre-set, so a `smart` verdict
+describes only the next step. Entry therefore requires the recorded pre-set tier
+to be `smart` as well; without that, a session sitting on Fast would start a CTO
+run on a Fast step. The recorded tier is consumed at the turn boundary, never
+carried forward.
+
 **A release completes on this carrier too (§2 step 2).** The pre-set runs before
 `agent/pre-step` can discover that every Judge rung failed, so by the time the
 turn is released the session selection already carries the router's route, and

@@ -46,6 +46,11 @@ migration is required.
 
 ### Fixed
 
+- **Orchestration can no longer start on a Fast step.** The entry gate read
+  `decisionTier`, which on a `select` carrier describes only the NEXT step, so a
+  session on Fast could enter a CTO run whose prompt landed on a cheap model —
+  the outcome SPEC §7.1 condition 4 promises is impossible. Entry now also
+  requires the tier the pre-set actually wrote for the running step.
 - **A RELEASE now really runs on the session's own model on a `select` carrier.**
   The pre-set writes before `agent/pre-step` can know the Judge is unreachable,
   and `agent/request` may not undo it there, so a released turn used to run on a
