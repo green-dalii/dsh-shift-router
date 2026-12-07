@@ -306,6 +306,16 @@ So the router uses two channels:
    on the pre-set tier, which makes per-turn routing behave as **session-level**
    routing on this carrier.
 
+**A release completes on this carrier too (§2 step 2).** The pre-set runs before
+`agent/pre-step` can discover that every Judge rung failed, so by the time the
+turn is released the session selection already carries the router's route, and
+`agent/request` may not undo it (§2.2 rule 3). The release is therefore finished
+in `agent/pre-step`: the router records the session's own route the first time it
+overwrites the selection, stops pre-setting while released, and hands that route
+back. A working Judge on a later turn resumes pre-setting. Without this, a
+released turn would silently run on a tier the router picked with no evidence —
+the one outcome release exists to prevent.
+
 Normative consequences, all of them observable:
 
 - The Judge's verdict for the current turn is **not** applied to the current

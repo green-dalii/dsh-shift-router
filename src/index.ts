@@ -59,9 +59,11 @@ import type { ShiftRouterConfig, RouterState, Tier, ResolvedModel, JudgeResult }
 import { DEFAULT_CONFIG, TIERS } from './types.js'
 import { findBestModelForTier, tierLabel } from './tier.js'
 import {
+  canPreset,
   detectCarrier,
   modelSeam,
   resolvePresetSelection,
+  routeOf,
   sameRoute,
   type Carrier,
   type PresetRoute,
@@ -602,6 +604,9 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     const cfg = getConfig()
     if (!cfg.enabled || cfg.routing.mode !== 'auto') return
     const state = ensureState(agent)
+    // A released session runs on its OWN model (§2 step 2), so the pre-set must
+    // not keep overwriting what it just handed back.
+    if (!canPreset(state)) return
     // Warming cannot be awaited here; the memo is refilled at load and on every
     // config refresh, so a resolvable route is normally already cached.
     const route = resolvePresetSelection(
@@ -611,7 +616,18 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
       cooldownPredicate(state.modelCooldowns, Date.now()),
     )
     if (route === null) return
-    if (selectStepRoute(agent, state, route, 'pre-set')) applyModelSwitch(route, state)
+    // Remember the session's own choice BEFORE the first overwrite. A release
+    // has to put the turn back on it, and after this write `agent.model.current()`
+    // no longer holds it.
+    if (state.sessionRoute === null) {
+      const seam = modelSeam(agent)
+      const current = seam?.current()
+      if (current !== undefined) state.sessionRoute = { ...current }
+    }
+    if (selectStepRoute(agent, state, route, 'pre-set')) {
+      state.presetWritten = routeOf(route)
+      applyModelSwitch(route, state)
+    }
   })
 
   // ── Turn start: classify + route + (maybe) orchestrate ──────────────
@@ -708,12 +724,38 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // A verdict — decisive or held — is what makes `currentTier` authoritative
     // for the pre-set instead of `routing.initialTier` (SPEC §2.3). A RELEASE is
     // not a verdict, so it leaves the session on its own selection.
-    if (!result.released) state.decided = true
+    if (!result.released) {
+      state.decided = true
+      // A working Judge means the router owns selection again, so the pre-set
+      // resumes writing on the next insertion.
+      state.released = false
+    }
     recordLastDecision(state, judgeResult, result)
     // Consumed by `agent/request` for every step of this turn; the next turn's
     // pre-step overwrites it.
     state.releaseTurn = result.released
     if (result.released) {
+      // SPEC §2 step 2, on the `select` carrier. The pre-set already wrote this
+      // router's route BEFORE this waterfall learned there is no Judge, and
+      // `agent/request` cannot undo it either (it may not propose a route
+      // there). So the release is completed here: stop the pre-set from writing
+      // again, and hand the session back the route it had.
+      state.released = true
+      const sessionRoute = state.sessionRoute
+      if (carrierFor(agent) === 'select' && sessionRoute !== null) {
+        const seam = modelSeam(agent)
+        if (seam !== undefined && !sameRoute(seam.current(), sessionRoute)) {
+          try {
+            seam.select(sessionRoute)
+          } catch (error: unknown) {
+            if (!state.selectFailureReported) {
+              state.selectFailureReported = true
+              ctx.logger.warn(`[shift-router] restoring the session model failed: ${String(error)}`)
+            }
+          }
+        }
+      }
+      state.presetWritten = null
       vlog(
         'decision: RELEASE — every judge rung failed, so this turn runs on the ' +
           'session\'s own model (no switch, no orchestration)',

@@ -111,6 +111,31 @@ export function sameRoute(
 }
 
 /**
+ * Whether the pre-set may write at all on this pass.
+ *
+ * A RELEASE (§2 step 2) means the turn runs on the session's own model — "as if
+ * the plugin were not installed" — so the router must not keep re-writing a
+ * route it just handed back. Writing on every insertion would also churn a
+ * durable `model/selection` event per message for no decision.
+ *
+ * @param state - the agent's router state.
+ * @returns whether the pre-set is allowed to write.
+ */
+export function canPreset(state: RouterState): boolean {
+  return !state.released
+}
+
+/**
+ * The route the pre-set wrote, as the harness would report it.
+ *
+ * @param route - a resolved model.
+ * @returns the provider/model pair.
+ */
+export function routeOf(route: ResolvedModel): PresetRoute {
+  return { provider: route.provider, model: route.modelId }
+}
+
+/**
  * The tier the synchronous pre-set starts from (SPEC §2.3 channel 1).
  *
  * Precedence: `/route-force` wins; then a tier the Judge has actually decided;

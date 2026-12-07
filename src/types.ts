@@ -592,6 +592,30 @@ export interface RouterState {
    * (SPEC §2.2). `null` until the first probe.
    */
   carrier: Carrier | null
+  /**
+   * The route this router last WROTE through `agent.model.select()`, or `null`.
+   *
+   * Only a `select` carrier writes the session selection, so only it needs this
+   * record: it is how a RELEASE (§2 step 2) tells its own write apart from a
+   * choice the user made, and how it hands the session back.
+   */
+  presetWritten: { provider: string; model: string; reasoningEffort?: string } | null
+  /**
+   * The session's OWN selection, captured before the router first overwrote it.
+   *
+   * A release must put the turn back on this route — "as if the plugin were not
+   * installed" (§2 step 2) — and on a `select` carrier the router cannot recover
+   * it from `agent.model.current()` because it replaced it.
+   */
+  sessionRoute: { provider: string; model: string; reasoningEffort?: string } | null
+  /**
+   * Every Judge rung failed on the last turn, so the router released (§6.3).
+   *
+   * While true the pre-set writes NOTHING: a released turn runs on the session's
+   * own model, and re-writing it each insertion would both contradict that and
+   * churn two `model/selection` events per turn.
+   */
+  released: boolean
   /** One warning per agent when `agent.model.select()` throws. */
   selectFailureReported: boolean
   /** Result of the last orchestration acceptance audit (C1), or null. */

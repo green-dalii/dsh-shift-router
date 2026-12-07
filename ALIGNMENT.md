@@ -1485,7 +1485,30 @@ e2e overlay 把 `routing.initialTier` 钉成 `fast`。若用默认 `smart`，两
 
 教训：规范里每条"仍然可用"的声明都要有对应用例，否则它就是一句祝愿。
 
-### R18.8 残余风险
+### R18.8 release 在 select 载体上原本不成立（本轮自查发现）
+
+SPEC §2 第 2 条要求 release 之后"这一轮跑在会话自己的模型上，如同插件没装"。这个承诺在
+`request` 载体上天然成立——不改 wire 就行。`select` 载体上不成立：
+
+预置发生在 `agent/inbox/inserted`，**早于** `agent/pre-step` 得知所有 Judge 梯级都失败。
+等这一轮被 release 时，会话选择已经被预置改写成路由器的档位；而 `agent/request` 在该载体上
+不允许改 route（§2.2 规则 3），所以没人把它改回去。结果是这一轮带着"无证据的档位"运行，
+正是 release 要避免的那件事。
+
+修法三件：
+
+1. 预置首次覆盖前，记下会话自己的 route（`state.sessionRoute`）；
+2. release 时把该 route 写回，并置 `state.released`，让预置停止再写；
+3. Judge 恢复后（`!result.released`）清除 `released`，预置恢复。
+
+第 2 条同时解决了"每个插入点都写一次"的隐患：release 期间会话处于稳定性状态，不该每插一条
+消息就 churn 两个 `model/selection` 事件。
+
+顺带修正一处我自己的测试前提错误：从 `initialTier: smart` 起步时，单个 fast 判定会被
+`downgradeMemory` 门槛拦住，因此那一轮**应当**留在 Smart。起初我把这条写成"应当降级"，
+是测试错、实现对。
+
+### R18.9 残余风险
 
 - `agent.inbox` / `agent.model` 均为公开类型面（`dsh-agent` 的 `runtime-types.ts`），
   但上游无兼容性承诺。探测失败时降级为"不路由 + 一条日志"，不抛错。

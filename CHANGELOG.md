@@ -46,6 +46,12 @@ migration is required.
 
 ### Fixed
 
+- **A RELEASE now really runs on the session's own model on a `select` carrier.**
+  The pre-set writes before `agent/pre-step` can know the Judge is unreachable,
+  and `agent/request` may not undo it there, so a released turn used to run on a
+  tier the router chose with no evidence. The router now records the session's
+  own route before its first overwrite, stops pre-setting while released, and
+  hands that route back (SPEC §2 step 2, §2.3).
 - **The route notice now states when a verdict only reaches the next step.** On
   a `select` carrier the step's model was snapshotted before the decision
   existed, so the notice marks such a move `(next step)` instead of presenting

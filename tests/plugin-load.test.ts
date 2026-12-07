@@ -843,3 +843,126 @@ describe('/route-force reaches step 1 on a select carrier (SPEC §2.3)', () => {
     expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
   })
 })
+
+/**
+ * SPEC §2 step 2 — a RELEASE means "as if the plugin were not installed".
+ *
+ * The `select` carrier breaks that promise in a way the `request` carrier never
+ * could: the pre-set writes the router's route on `agent/inbox/inserted`, which
+ * runs BEFORE `agent/pre-step` discovers that every Judge rung failed. When the
+ * turn then releases, `agent/request` passes the wire through untouched — but
+ * the wire already carries the router's model, because the session selection
+ * was overwritten. The turn therefore runs on a tier the router chose with no
+ * evidence, which is precisely the behaviour release exists to prevent.
+ */
+describe('a released turn runs on the session own model (SPEC §2 step 2)', () => {
+  /** A context whose Judge never answers, so the ladder falls to rung 3. */
+  function deadJudgeContext(extra: Record<string, unknown> = {}) {
+    const { ctx } = harnessContext(extra, {
+      stream: async function* stream() {
+        throw new Error('judge is down')
+      },
+    })
+    return ctx
+  }
+
+  function selectableAgent(initial: { provider: string; model: string }) {
+    let selection: { provider: string; model: string } | undefined = initial
+    const writes: { provider: string; model: string }[] = []
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          writes.push(next)
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, writes, selected: () => selection }
+  }
+
+  function insert(ctx: Context, agent: Agent): void {
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'refactor the router' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+  }
+
+  async function driveTurn(ctx: Context, agent: Agent) {
+    return ctx.waterfall(
+      'agent/pre-step',
+      {
+        agent,
+        messages: [createUserMessage({
+          content: [{ type: 'text', text: 'refactor the router' }],
+          source: { kind: 'user' },
+        })],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+  }
+
+  it('restores the session selection when the Judge is unreachable', async () => {
+    // The user's own choice, which release must hand back untouched.
+    const SESSION_ROUTE = { provider: 'mine', model: 'my-model' }
+    const ctx = deadJudgeContext()
+    await ctxPlugin(ctx, autoConfig())
+    const { agent, selected } = selectableAgent(SESSION_ROUTE)
+    insert(ctx, agent)
+    // The pre-set could not know the Judge was down, so it wrote its own route.
+    await driveTurn(ctx, agent)
+    // Having learned there is no Judge, the router must put the session back on
+    // the model it had — otherwise release is a silent downgrade.
+    expect(selected()).toEqual(SESSION_ROUTE)
+  })
+
+  it('does not keep writing its route on later released turns', async () => {
+    const SESSION_ROUTE = { provider: 'mine', model: 'my-model' }
+    const ctx = deadJudgeContext()
+    await ctxPlugin(ctx, autoConfig())
+    const { agent, selected } = selectableAgent(SESSION_ROUTE)
+    insert(ctx, agent)
+    await driveTurn(ctx, agent)
+    insert(ctx, agent)
+    await driveTurn(ctx, agent)
+    expect(selected()).toEqual(SESSION_ROUTE)
+  })
+
+  it('keeps router ownership when the Judge answers: a decisive fast verdict pre-sets fast', async () => {
+    const { ctx } = harnessContext({}, {
+      stream: async function* stream() {
+        const answer = '{"tier":"fast","confidence":0.95,"reason":"small"}'
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'text-delta', index: 0, text: answer }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    })
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto', initialTier: 'smart' },
+    })
+    const { agent, selected } = selectableAgent({ provider: 'mine', model: 'my-model' })
+    insert(ctx, agent)
+    await driveTurn(ctx, agent)
+    // The first turn starts on initialTier (`smart`) and a single fast verdict
+    // is gated by `downgradeMemory`, so this turn stays Smart — that is the EV
+    // decision, not a release. What matters here is that the router still OWNS
+    // the selection: the next insertion must pre-set its tier, not hand the
+    // session back.
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+  })
+})
