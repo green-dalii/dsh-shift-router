@@ -1472,7 +1472,20 @@ e2e overlay 把 `routing.initialTier` 钉成 `fast`。若用默认 `smart`，两
 `ctx.serial('agent/created')` 在挂起期间**不 resolve**。把 `await` 改成 `void` 会让两条
 用例变红（已实测），因此它验证的是 await 语义，而不是"缓存碰巧是热的"。
 
-### R18.7 残余风险
+### R18.7 文档与实现的偏差（本轮自查发现）
+
+初版提交里有两处**声明先于实现**的问题，本轮修掉：
+
+1. **CHANGELOG 与 SPEC §13.1 都写了"通知会说明判定只作用于下一步"，但 `notice.ts` 根本没有
+   carrier 感知。** 补了 `RouteNoticeInput.carrier`，`select` 载体上的切换在正文与 summary
+   里都标注 `(next step)`。该字段可选、默认按 `request` 处理，所以既有调用点语义不变。
+2. **SPEC §2.3 声称"`/route-force` 仍然精确，够到第 1 步"，但没有任何测试。** 补了三条：
+   强制档位、强制 provider/model、以及清除后恢复。它们驱动的是从 `ctx.commands.register`
+   捕获的**真实命令处理器**，不是手搭的状态。
+
+教训：规范里每条"仍然可用"的声明都要有对应用例，否则它就是一句祝愿。
+
+### R18.8 残余风险
 
 - `agent.inbox` / `agent.model` 均为公开类型面（`dsh-agent` 的 `runtime-types.ts`），
   但上游无兼容性承诺。探测失败时降级为"不路由 + 一条日志"，不抛错。

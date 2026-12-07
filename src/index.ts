@@ -738,6 +738,9 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // SPEC §13.1 — decide what the session is told. The router overrides the wire
     // model per request and never touches the session's selected model, so
     // without this message a stock profile cannot see the router act at all.
+    // Read once: the field decides both the correction below and whether the
+    // notice must say the verdict only reaches the next step (SPEC §13.1).
+    const selectCarrier = carrierFor(agent) === 'select'
     const notice: RouteNoticeInput = {
       action: result.action,
       fromTier: previous.tier,
@@ -754,6 +757,7 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
       ...(judgeResult.confidence !== undefined ? { confidence: judgeResult.confidence } : {}),
       ...(judgeResult.reason !== undefined ? { reason: judgeResult.reason } : {}),
       ...(judgeResult.orchestrate !== undefined ? { orchestrate: judgeResult.orchestrate } : {}),
+      carrier: selectCarrier ? 'select' : 'request',
     }
 
     // Task-level orchestration needs BOTH signals: the turn actually runs Smart
@@ -790,7 +794,6 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // is the documented trade-off, not an oversight: a single-step turn runs on
     // the tier the synchronous pre-set chose. A RELEASE writes nothing at all,
     // because "no routing" means the session keeps its own model.
-    const selectCarrier = carrierFor(agent) === 'select'
     if (selectCarrier && !result.released) {
       const next = await resolveBestModel(state.currentTier, state)
       if (next !== null) {

@@ -247,3 +247,88 @@ describe('formatRouteNotice — the collapsed row', () => {
     expect(summary.length).toBeLessThanOrEqual(CONTEXT_SUMMARY_MAX_CHARS)
   })
 })
+
+/**
+ * SPEC §13.1 — "the notice states that" when a verdict only reaches the NEXT
+ * step.
+ *
+ * On a `select` carrier (DSH 0.2.2+) `agent/pre-step` runs AFTER the loop
+ * snapshotted the step's model, so the tier the Judge just chose did not serve
+ * the running step. A notice that reported it as the serving route would be a
+ * lie about the user's session — the one thing a route notice must never be.
+ */
+describe('the notice tells the truth about a select carrier (SPEC §13.1)', () => {
+  const labels = { fast: 'Fast', smart: 'Smart' }
+
+  /** The common shape: a decisive upgrade whose verdict outran the snapshot. */
+  function selectUpgrade(): RouteNoticeInput {
+    return {
+      action: 'upgrade',
+      fromTier: 'fast',
+      fromProvider: 'p',
+      fromModel: 'm-fast',
+      toTier: 'smart',
+      toProvider: 'p',
+      toModel: 'm-smart',
+      judgeTier: 'smart',
+      judgeSource: 'llm',
+      held: false,
+      elapsedMs: 12,
+      carrier: 'select',
+    }
+  }
+
+  it('marks the selected route as taking effect on the NEXT step', () => {
+    const { text, summary } = formatRouteNotice(selectUpgrade(), labels)
+    expect(text).toContain('next step')
+    expect(summary).toContain('next step')
+  })
+
+  it('keeps the running tier in the from-slot, so the move reads correctly', () => {
+    const { text } = formatRouteNotice(selectUpgrade(), labels)
+    // The Judge's tier is what the NEXT step gets; the running step is the
+    // pre-set tier. Both ends are named, neither is misattributed.
+    expect(text).toContain('Fast → Smart')
+    expect(text).toContain('m-fast → m-smart')
+  })
+
+  it('says nothing about a next step on a request carrier, where the verdict did apply', () => {
+    const { text, summary } = formatRouteNotice({ ...selectUpgrade(), carrier: 'request' }, labels)
+    expect(text).not.toContain('next step')
+    expect(summary).not.toContain('next step')
+  })
+
+  it('defaults to the request carrier when the caller says nothing', () => {
+    // Every pre-existing call site predates the field; none may change meaning.
+    const { carrier: _omitted, ...withoutCarrier } = selectUpgrade()
+    const { text } = formatRouteNotice(withoutCarrier, labels)
+    expect(text).not.toContain('next step')
+  })
+
+  it('does not claim a next step when the Judge held position, because nothing moved', () => {
+    const { text } = formatRouteNotice({
+      ...selectUpgrade(),
+      action: 'stay',
+      toTier: 'fast',
+      toProvider: 'p',
+      toModel: 'm-fast',
+      judgeTier: 'fast',
+      held: true,
+    }, labels)
+    expect(text).not.toContain('next step')
+    expect(text).toContain('hold at')
+  })
+
+  it('does not claim a next step on a released turn, where the router wrote nothing', () => {
+    const { text } = formatRouteNotice({
+      ...selectUpgrade(),
+      action: 'stay',
+      toTier: 'fast',
+      toProvider: 'p',
+      toModel: 'm-fast',
+      released: true,
+    }, labels)
+    expect(text).not.toContain('next step')
+    expect(text).toContain('no judge')
+  })
+})

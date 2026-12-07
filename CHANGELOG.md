@@ -46,8 +46,11 @@ migration is required.
 
 ### Fixed
 
-- The route notice on a `select` carrier no longer claims the running step used
-  a model the Judge only selected for the next one.
+- **The route notice now states when a verdict only reaches the next step.** On
+  a `select` carrier the step's model was snapshotted before the decision
+  existed, so the notice marks such a move `(next step)` instead of presenting
+  it as the route that served the turn (SPEC §13.1). The field defaults to the
+  `request` carrier, so no existing call site changed meaning.
 - **The pre-set no longer races the availability memo.** The memo is cleared on
   every config refresh and refilled without awaiting, so an agent created during
   a refill could reach its first insertion with nothing resolved and fall back to

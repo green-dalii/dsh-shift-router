@@ -76,7 +76,10 @@ function harnessContext(
     ...llm,
   })
   ctx.provide('tools', { get: () => undefined, register: () => () => undefined, ...tools })
-  ctx.provide('commands', { register: () => () => undefined })
+  // `commands` is a REQUIRED service, so it is always provided here; a caller
+  // that needs to observe the registrations passes its own `register`.
+  const commands = extra.commands as { register?: (definition: never) => () => void } | undefined
+  ctx.provide('commands', { register: commands?.register ?? (() => () => undefined) })
   ctx.provide('agents', { get: () => undefined })
   ctx.provide('systemPrompt', {
     section: (section: { name: string; order: number }) => {
@@ -89,7 +92,7 @@ function harnessContext(
     },
   })
   for (const [name, value] of Object.entries(extra)) {
-    if (name !== 'tools') ctx.provide(name, value)
+    if (name !== 'tools' && name !== 'commands') ctx.provide(name, value)
   }
   return { ctx, prompt }
 }
@@ -739,5 +742,104 @@ describe('the pre-set never races the availability memo (SPEC §2.3)', () => {
     const { agent } = selectableAgent()
     const created = ctx.serial('agent/created', { agent, source: 'startup' } as never)
     expect(await hasSettled(created)).toBe(true)
+  })
+})
+
+
+/**
+ * SPEC §2.3 — "`/route-force` remains exact: it is applied in the pre-set path,
+ * so it does reach step 1."
+ *
+ * This is the claim that keeps the `select` carrier usable. Everything else
+ * about the carrier is a documented downgrade — the Judge's verdict reaches only
+ * the next step — so if the manual override ALSO missed step 1 there would be no
+ * way at all to put a chosen model on the very next request. The override is
+ * driven through the REAL command handler captured from `ctx.commands.register`,
+ * not a hand-built state, so the wiring from command to pre-set is what is under
+ * test.
+ */
+describe('/route-force reaches step 1 on a select carrier (SPEC §2.3)', () => {
+  /** Capture the command definitions this plugin registers. */
+  function commandCapture() {
+    const byName = new Map<string, { handler: (input: unknown) => Promise<unknown> }>()
+    const register = (definition: { name: string; handler: (input: unknown) => Promise<unknown> }) => {
+      byName.set(definition.name, definition)
+      return () => undefined
+    }
+    return { byName, register }
+  }
+
+  function selectableAgent(): { agent: Agent; selected: () => { provider: string; model: string } | undefined } {
+    let selection: { provider: string; model: string } | undefined
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, selected: () => selection }
+  }
+
+  function insert(ctx: Context, agent: Agent): void {
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'refactor the router' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+  }
+
+  /** Run one registered command the way the Host would. */
+  async function force(
+    byName: Map<string, { handler: (input: unknown) => Promise<unknown> }>,
+    agent: Agent,
+    rawInput: string,
+  ): Promise<void> {
+    const definition = byName.get('route-force')
+    expect(definition, '/route-force must be registered').toBeDefined()
+    await definition!.handler({ agent, rawInput })
+  }
+
+  it('a forced tier is written by the very next insertion, before the Judge runs', async () => {
+    const { byName, register } = commandCapture()
+    const { ctx } = harnessContext({ commands: { register } })
+    await ctxPlugin(ctx, autoConfig())
+    const { agent, selected } = selectableAgent()
+    // Baseline: the unjudged first turn starts on `initialTier` (smart).
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+    // The user pins Fast for the next turn.
+    await force(byName, agent, 'fast')
+    insert(ctx, agent)
+    // The override beat initialTier AND the decided tier, and it landed before
+    // any pre-step ran — which is exactly what "reaches step 1" means here.
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-fast' })
+  })
+
+  it('a forced provider/model is written verbatim, without availability arbitration', async () => {
+    const { byName, register } = commandCapture()
+    const { ctx } = harnessContext({ commands: { register } })
+    await ctxPlugin(ctx, autoConfig())
+    const { agent, selected } = selectableAgent()
+    await force(byName, agent, 'elsewhere/some-model')
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'elsewhere', model: 'some-model' })
+  })
+
+  it('clearing the override restores the pre-set tier', async () => {
+    const { byName, register } = commandCapture()
+    const { ctx } = harnessContext({ commands: { register } })
+    await ctxPlugin(ctx, autoConfig())
+    const { agent, selected } = selectableAgent()
+    await force(byName, agent, 'fast')
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-fast' })
+    await force(byName, agent, 'auto')
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
   })
 })
