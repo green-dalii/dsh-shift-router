@@ -28,7 +28,7 @@ migration is required.
 - `tests/carrier.test.ts` (22 cases): total probing (hostile, absent and partial
   seams), route equality including the omitted effort, and pre-set resolution
   with cooldowns and `/route-force`.
-- `tests/plugin-load.test.ts`: eight wiring cases for the `select` carrier —
+- `tests/plugin-load.test.ts`: wiring cases for the `select` carrier —
   the synchronous pre-set lands, an unrelated insertion is a no-op, a worker
   session is untouched, `agent/request` stops proposing a route change, and the
   verdict reaches the next step.

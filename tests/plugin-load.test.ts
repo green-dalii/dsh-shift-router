@@ -1225,3 +1225,285 @@ describe('the recorded preset tier does not leak across turns', () => {
     expect(afterTurn2).toContain('CTO')
   })
 })
+
+/**
+ * SPEC §2.3 — the pre-set reaches the WIRE, not just the seam.
+ *
+ * The real 0.2.2 loop seeds `agent/request` from the step's snapshot
+ * (`{ ...controls, ...selection }`, `agent-loop/src/agent.ts:635`), so the
+ * config the waterfall receives is already the pre-set route. This case models
+ * that faithfully: the stub yields whatever `agent.model.current()` says. It is
+ * the only way to show that the router's write survives into the request without
+ * re-asserting the mechanic the loop owns.
+ */
+describe('the pre-set reaches the wire on a select carrier (SPEC §2.3)', () => {
+  function selectableAgent() {
+    let selection: { provider: string; model: string } | undefined
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, selected: () => selection }
+  }
+
+  it('agent/request hands the pre-set route through untouched', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto', initialTier: 'smart' },
+    })
+    const { agent, selected } = selectableAgent()
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'refactor the router' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+    const preSet = selected()
+    expect(preSet).toEqual({ provider: 'fake', model: 'fake-smart' })
+    // Model the loop's seed: the waterfall receives the snapshot, which is the
+    // route the router wrote.
+    const seeded = { provider: preSet!.provider, model: preSet!.model, messages: [] as never[] }
+    const wire = await ctx.waterfall(
+      'agent/request',
+      { agent, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => seeded,
+    )
+    expect(wire).toBe(seeded)
+    expect(wire).toMatchObject({ provider: 'fake', model: 'fake-smart' })
+  })
+})
+
+/**
+ * A pre-set write must not rewrite the router's DECISION.
+ *
+ * `applyModelSwitch()` records which tier/provider/model the router now OWNS —
+ * the decision state that EV, downgrade memory and `/router status` all read.
+ * The pre-set writes something different: which model serves the next step.
+ * Calling the first for the second makes a Fast verdict report Smart, and makes
+ * the downgrade streak start from a tier the Judge never chose.
+ */
+describe('a pre-set write does not move the router decision (SPEC §2.1, §2.3)', () => {
+  function selectableAgent() {
+    let selection: { provider: string; model: string } | undefined
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, selected: () => selection }
+  }
+
+  function captureCommands() {
+    const byName = new Map<string, { handler: (input: unknown) => Promise<unknown> }>()
+    return {
+      byName,
+      register: (definition: { name: string; handler: (input: unknown) => Promise<unknown> }) => {
+        byName.set(definition.name, definition)
+        return () => undefined
+      },
+    }
+  }
+
+  it('/router status reports the Judge decision, not the pre-set tier', async () => {
+    const { byName, register } = captureCommands()
+    const { ctx } = harnessContext({ commands: { register } }, {
+      stream: async function* stream() {
+        const answer = '{"tier":"fast","confidence":0.95,"reason":"simple task"}'
+        yield { type: 'text-delta', index: 0, text: answer }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    })
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto', initialTier: 'smart' },
+    })
+    const { agent } = selectableAgent()
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'simple change' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+    await ctx.waterfall(
+      'agent/pre-step',
+      {
+        agent,
+        messages: [createUserMessage({
+          content: [{ type: 'text', text: 'simple change' }],
+          source: { kind: 'user' },
+        })],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+    const result = await byName.get('router')!.handler({ agent, rawInput: 'status' }) as { text: string }
+    // The pre-set started the session on Smart (`initialTier`), and the Judge
+    // said Fast. A first fast verdict does not clear the downgrade gate, so the
+    // router's decision is still Smart — and the status line must say exactly
+    // that, not echo the pre-set write.
+    expect(result.text).toContain('smart')
+    expect(result.text).not.toMatch(/Current:.*fake-fast/)
+  })
+})
+
+/**
+ * SPEC §8.5 — failover is step-boundary on a `select` carrier.
+ *
+ * The step's selection is frozen once preparation starts, so a `retry` would
+ * re-propose the same route and the loop's guard would fail the turn with a
+ * harness error instead of the model error the user needs to see. The handler
+ * must therefore cool the model down and move the NEXT step, returning
+ * `undefined` (delegate to `next()`) rather than `{ kind: 'retry' }`.
+ */
+describe('failover is step-boundary on a select carrier (SPEC §8.5)', () => {
+  function selectableAgent() {
+    let selection: { provider: string; model: string } | undefined
+    const writes: { provider: string; model: string }[] = []
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          writes.push(next)
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, writes }
+  }
+
+  async function reachRequestError(ctx: Context, agent: Agent) {
+    return ctx.waterfall(
+      'agent/request-error',
+      {
+        agent,
+        turn: 1,
+        step: 1,
+        provider: 'fake',
+        failure: { code: 'RATE_LIMIT', message: '429 rate limit' },
+        retryPolicy: undefined,
+        signal: new AbortController().signal,
+      } as never,
+      async () => undefined,
+    )
+  }
+
+  it('cools the model, moves the next step, and does NOT ask for a retry', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: {
+          models: [
+            { provider: 'fake', model: 'fake-fast', priority: 1 },
+            { provider: 'fake', model: 'fake-alt', priority: 2 },
+          ],
+        },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto', initialTier: 'fast' },
+    })
+    const { agent, writes } = selectableAgent()
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'simple change' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+    await ctx.waterfall(
+      'agent/pre-step',
+      {
+        agent,
+        messages: [createUserMessage({
+          content: [{ type: 'text', text: 'simple change' }],
+          source: { kind: 'user' },
+        })],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+    const before = writes.length
+    const action = await reachRequestError(ctx, agent)
+    // Not a retry: the frozen selection would make the rebuild a hard error.
+    expect(action).toBeUndefined()
+    // The next step is steered onto the same tier's healthy model.
+    expect(writes.length).toBe(before + 1)
+    expect(writes.at(-1)).toEqual({ provider: 'fake', model: 'fake-alt' })
+  })
+
+  it('still retries inside the step on a request carrier', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: {
+          models: [
+            { provider: 'fake', model: 'fake-fast', priority: 1 },
+            { provider: 'fake', model: 'fake-alt', priority: 2 },
+          ],
+        },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto' },
+    })
+    // A 0.2.1-shaped agent: no `model` seam, so the `request` carrier applies.
+    const agent = { session: { header: { origin: 'user', delegationDepth: 0 } } } as unknown as Agent
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'simple change' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+    await ctx.waterfall(
+      'agent/pre-step',
+      {
+        agent,
+        messages: [createUserMessage({
+          content: [{ type: 'text', text: 'simple change' }],
+          source: { kind: 'user' },
+        })],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+    // The failure is attributed through `lastRequestProvider`, which only
+    // `agent/request` records — so the wire must be observed once first, the
+    // way a real step settles it before the stream fails.
+    await ctx.waterfall(
+      'agent/request',
+      { agent, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => ({ provider: 'fake', model: 'fake-fast', messages: [] }),
+    )
+    const action = await reachRequestError(ctx, agent)
+    expect(action).toEqual({ kind: 'retry' })
+  })
+})
