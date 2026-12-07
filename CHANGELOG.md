@@ -48,6 +48,12 @@ migration is required.
 
 - The route notice on a `select` carrier no longer claims the running step used
   a model the Judge only selected for the next one.
+- **The pre-set no longer races the availability memo.** The memo is cleared on
+  every config refresh and refilled without awaiting, so an agent created during
+  a refill could reach its first insertion with nothing resolved and fall back to
+  the session selection. Both chains are now warmed from `agent/created`, a
+  serial event the host awaits before releasing queued work (SPEC §2.3,
+  ALIGNMENT §R18.6).
 
 ### Known limitations
 
@@ -58,7 +64,8 @@ migration is required.
   async hook (tracked as a ROADMAP P2 item).
 - `agent/inbox/inserted` is the only pre-snapshot public point, and it is a
   synchronous emit. The pre-set therefore reads the memoized availability map,
-  which is refilled at load and on every config refresh.
+  which is refilled at load, on every config refresh, and awaited on
+  `agent/created` before the agent can be driven.
 
 ## [0.8.0] - 2026-11-15
 

@@ -281,8 +281,10 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // resolvable before (or vice versa), so drop the memoized results.
     modelCache.clear()
     // The synchronous pre-set reads this memo, so refill it after every
-    // invalidation rather than waiting for a turn to warm it (SPEC §2.3).
-    warmAllTiers()
+    // invalidation rather than waiting for a turn to warm it (SPEC §2.3). This
+    // one is deliberately not awaited — a config refresh has no insertion
+    // waiting on it, and `agent/created` covers the window it leaves open.
+    void warmAllTiers()
   }
   ctx.inject(['settings'], (sctx) => {
     settingsProvider = sctx.settings
@@ -465,13 +467,13 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
 
   /**
    * Warm both tier chains so the SYNCHRONOUS pre-set can read the availability
-   * memo (SPEC §2.3). `agent/inbox/inserted` cannot await, so the memo is
-   * populated ahead of time: at load, after every config refresh, and when the
-   * first insertion for an agent arrives (the resulting write lands on the next
-   * turn, which is the documented behaviour for the very first turn).
+   * memo (SPEC §2.3). `agent/inbox/inserted` cannot await, so the memo has to be
+   * warm before the insertion arrives.
+   *
+   * @returns a promise that settles when both chains are probed.
    */
-  function warmAllTiers(): void {
-    void warmTier('fast').then(() => warmTier('smart')).catch(() => undefined)
+  async function warmAllTiers(): Promise<void> {
+    await Promise.all([warmTier('fast'), warmTier('smart')]).catch(() => undefined)
   }
 
   /**
@@ -560,6 +562,26 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
       })(entry, prompt, signal)
     },
   }
+
+  // ── Warm the availability memo before the agent can be driven ───────
+  //
+  // The pre-set below runs in a SYNCHRONOUS emit and can only read the memoized
+  // availability map, so that map must already be warm when the first insertion
+  // arrives. Two things can empty it: a config refresh (which clears it) and a
+  // plugin load that happens after an agent already exists.
+  //
+  // `agent/created` is a SERIAL event, and the factory awaits it before
+  // releasing queued work — so warming here is the one placement that is both
+  // early enough and awaited. Warming only from `apply()` would leave the
+  // mid-session refresh window open, and the pre-set would silently resolve
+  // nothing (SPEC §2.3).
+  ctx.on('agent/created', async ({ agent }) => {
+    if (!isRoutableAgent(agent)) return
+    if (carrierFor(agent) !== 'select') return
+    const cfg = getConfig()
+    if (!cfg.enabled || cfg.routing.mode !== 'auto') return
+    await warmAllTiers()
+  })
 
   // ── Pre-set the next step's model (the `select` carrier, SPEC §2.3) ─
   //

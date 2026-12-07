@@ -318,6 +318,15 @@ Normative consequences, all of them observable:
 - `agent/request` on this carrier must not change provider/model/effort
   (§2.2 rule 3).
 
+**The memo must be warm before the insertion.** The pre-set is synchronous, so it
+can only read the memoized availability map (`ctx.llm.resolveModelInfo` results).
+That map is cleared on every configuration refresh and refilled without awaiting,
+so an agent created while a refill is in flight would resolve nothing and fall
+back to the session selection. The plugin therefore warms both chains from
+`agent/created` — a **serial** event the factory awaits before releasing queued
+work — so the map is warm by the time any message can be claimed. Warming at load
+alone is not sufficient; warming only from the insertion is impossible.
+
 **Why not reject-and-requeue.** Making the Judge decide the current turn would
 require rejecting the prepared step and re-entering the loop with the new
 selection. Measured on `0.2.2-rc.2`: `wakeDriver()` only latches a wake for a

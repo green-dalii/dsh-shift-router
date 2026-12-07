@@ -1458,7 +1458,21 @@ e2e overlay 把 `routing.initialTier` 钉成 `fast`。若用默认 `smart`，两
 是 §2.3 的语义在起作用；因此修的是断言而不是实现。随后补了 `routing.initialTier`：
 默认 `fast` 会让未经判定的首轮静默降级，改成 `smart`。
 
-### R18.6 残余风险
+### R18.6 冷缓存竞态与修法（2026-12-08）
+
+初版只从 `apply()` 与 config refresh 预热可用性表，而 `agent/inbox/inserted` 是同步 emit，
+读不到未完成的预热。config refresh 会清空该表且不等待重填，因此"刷新后立刻创建的 agent"
+可能在首次插入时解析不出任何模型，该轮静默退回会话选择——正是载体要防止的漂移。
+
+修法：在 `agent/created` 里 `await warmAllTiers()`。该事件是 **serial**，上游明确
+"awaits serial `agent/created` listeners before releasing queued work"，所以它是唯一
+既够早又被 await 的时机。
+
+这条修法由一个可证伪的测试钉住：用可控的 deferred 让 `resolveModelInfo` 挂起，断言
+`ctx.serial('agent/created')` 在挂起期间**不 resolve**。把 `await` 改成 `void` 会让两条
+用例变红（已实测），因此它验证的是 await 语义，而不是"缓存碰巧是热的"。
+
+### R18.7 残余风险
 
 - `agent.inbox` / `agent.model` 均为公开类型面（`dsh-agent` 的 `runtime-types.ts`），
   但上游无兼容性承诺。探测失败时降级为"不路由 + 一条日志"，不抛错。

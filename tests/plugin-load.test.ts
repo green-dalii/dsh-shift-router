@@ -633,3 +633,111 @@ describe('the select carrier wiring (SPEC §2.2, §2.3, §8.5)', () => {
     expect(wire).toMatchObject({ provider: 'fake', model: 'fake-fast' })
   })
 })
+
+/**
+ * SPEC §2.3 — the cold-cache race the first implementation shipped with.
+ *
+ * `agent/inbox/inserted` is a synchronous emit and cannot await, so the pre-set
+ * can only read the memoized availability map. A config refresh CLEARS that map
+ * and refills it without awaiting, so an agent created right after a refresh can
+ * reach its first insertion with nothing resolved — the turn then silently falls
+ * back to the session selection, which is exactly the drift the carrier exists
+ * to prevent.
+ *
+ * `agent/created` is a SERIAL event and the factory awaits it before releasing
+ * queued work. Warming there is therefore the one placement that is both early
+ * enough and awaited. These cases pin the awaiting itself, with a controllable
+ * resolution promise, because "the cache happened to be warm" would pass even
+ * with a fire-and-forget warm-up.
+ */
+describe('the pre-set never races the availability memo (SPEC §2.3)', () => {
+  /** A context whose model resolution is held open until the test releases it. */
+  function gatedContext() {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const asked: string[] = []
+    const { ctx } = harnessContext({}, {
+      resolveModelInfo: async (provider: string, model: string) => {
+        asked.push(`${provider}/${model}`)
+        await gate
+        return undefined
+      },
+    })
+    return { ctx, asked, release: () => release() }
+  }
+
+  function selectableAgent() {
+    let selection: { provider: string; model: string } | undefined
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, selected: () => selection }
+  }
+
+  function workerAgent(): Agent {
+    return { session: { header: { origin: 'subagent', delegationDepth: 1 } } } as unknown as Agent
+  }
+
+  /** Settle-or-not probe: flush the microtask queue, then report. */
+  async function hasSettled(promise: Promise<unknown>): Promise<boolean> {
+    let done = false
+    void promise.then(() => { done = true }, () => { done = true })
+    for (let i = 0; i < 20; i += 1) await Promise.resolve()
+    return done
+  }
+
+  it('awaits the warm-up on `agent/created`, so queued work cannot outrun it', async () => {
+    const { ctx, asked, release } = gatedContext()
+    await ctxPlugin(ctx, autoConfig())
+    const { agent } = selectableAgent()
+    const created = ctx.serial('agent/created', { agent, source: 'startup' } as never)
+    // The warm-up is genuinely in flight…
+    expect(asked.length).toBeGreaterThan(0)
+    // …and the serial dispatch has NOT resolved while it is.
+    expect(await hasSettled(created)).toBe(false)
+    release()
+    await created
+    expect(await hasSettled(created)).toBe(true)
+  })
+
+  it('pre-sets on the first insertion once creation has resolved', async () => {
+    const { ctx, release } = gatedContext()
+    await ctxPlugin(ctx, autoConfig())
+    const { agent, selected } = selectableAgent()
+    const created = ctx.serial('agent/created', { agent, source: 'startup' } as never)
+    release()
+    await created
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'refactor the router' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+  })
+
+  it('does not hold creation open for a worker session', async () => {
+    const { ctx } = gatedContext()
+    await ctxPlugin(ctx, autoConfig())
+    const created = ctx.serial('agent/created', { agent: workerAgent(), source: 'startup' } as never)
+    // Nothing is resolved for a worker, so nothing can hold its creation open.
+    expect(await hasSettled(created)).toBe(true)
+  })
+
+  it('does not hold creation open while routing is off', async () => {
+    const { ctx } = gatedContext()
+    await ctxPlugin(ctx, { ...autoConfig(), enabled: false })
+    const { agent } = selectableAgent()
+    const created = ctx.serial('agent/created', { agent, source: 'startup' } as never)
+    expect(await hasSettled(created)).toBe(true)
+  })
+})
