@@ -237,7 +237,51 @@ function preflight() {
   process.exit(1)
 }
 
+/**
+ * The running harness's model-selection carrier (SPEC §2.2).
+ *
+ * `request` hosts let the plugin replace the wire config in `agent/request`, so
+ * a judged turn runs on the tier the Judge chose. `select` hosts (DSH 0.2.2+)
+ * snapshot a step's model BEFORE `agent/pre-step`, so the Judge's verdict can
+ * only reach the NEXT step: a single-turn run stays on `routing.initialTier`.
+ *
+ * Both behaviours are CORRECT; asserting one of them on both hosts would either
+ * hide a regression or fail a healthy plugin. So the expected model is derived
+ * from the host, and the derivation itself is asserted (`carrierLine`).
+ */
+function carrierOf(version) {
+  // Same rule the plugin uses: structure, not identity. `0.2.2-alpha.2` is the
+  // first generation with the frozen selection; `<0.2.2` has the wire carrier.
+  const [major, minor, patchAndRest] = version.split('.')
+  const minorNumber = Number(minor)
+  const patchNumber = Number((patchAndRest ?? '0').split('-')[0])
+  if (Number(major) > 0 || minorNumber > 2) return 'select'
+  if (minorNumber < 2) return 'request'
+  // 0.2.x: `0.2.0` and `0.2.1` are `request`; `0.2.2+` is `select`.
+  return patchNumber >= 2 ? 'select' : 'request'
+}
+
 preflight()
+
+const DSH_VERSION = (spawnSync(DSH, ['--version'], { encoding: 'utf8' }).stdout ?? '').trim()
+const CARRIER = carrierOf(DSH_VERSION)
+/**
+ * The model a single-turn run must land on.
+ *
+ * These two differ, and that difference IS the carrier contract:
+ *
+ *   request → the Judge's `smart` verdict drives this very turn, so the run
+ *             escalates to `fake-smart` even though `initialTier` is `fast`.
+ *   select  → the step's model was snapshotted before `agent/pre-step`, so the
+ *             Judge can only reach the NEXT step; the run stays on the
+ *             `initialTier` this overlay pins (`fast`).
+ *
+ * The overlay pins `initialTier: fast` on purpose. With the shipped default
+ * (`smart`) both carriers would print `fake-smart` and a broken pre-set would
+ * look identical to a working Judge.
+ */
+const EXPECTED_MODEL = CARRIER === 'request' ? 'fake/fake-smart' : 'fake/fake-fast'
+console.log(`\n▸ dsh ${DSH_VERSION} — carrier: ${CARRIER} (expected single-turn model: ${EXPECTED_MODEL})`)
 
 try {
   step(`scratch DSH_HOME: ${home}`)
@@ -259,8 +303,10 @@ try {
   )
   const line = turn.output.split('\n').find((l) => l.includes('ROUTER-E2E:'))?.trim() ?? ''
   console.log(`  output: ${line || '(nothing)'}`)
-  assert(line.includes('ROUTER-E2E: turn ran on fake/fake-smart'),
-    'the Judge ran, the EV rule escalated, and the turn ran on the Smart tier model')
+  assert(line.includes(`ROUTER-E2E: turn ran on ${EXPECTED_MODEL}`),
+    CARRIER === 'request'
+      ? 'the Judge ran, the EV rule escalated, and the turn ran on the Smart tier model'
+      : 'the synchronous pre-set chose the step model (the Judge reaches only the next step on this carrier)')
   // The fake model reports what the harness handed it, so this asserts the route
   // notice was really admitted to the step — not merely formatted (SPEC §13.1).
   assert(line.includes('notice=yes'),
@@ -272,7 +318,7 @@ try {
   )
   const legacyLine = legacy.output.split('\n').find((l) => l.includes('ROUTER-E2E:'))?.trim() ?? ''
   console.log(`  output: ${legacyLine || '(nothing)'}`)
-  assert(legacyLine.includes('ROUTER-E2E: turn ran on fake/fake-smart'),
+  assert(legacyLine.includes(`ROUTER-E2E: turn ran on ${EXPECTED_MODEL}`),
     'a profile still carrying the legacy knobs routes identically (inert defaults + removed key ignored)')
   assert(!legacy.output.includes('expected'), 'the legacy document loads without a schema rejection')
 
@@ -289,8 +335,8 @@ try {
     'the plugin does not read an undeclared service (the boot abort is gone)')
   assert(!orchestrated.output.includes('failed to apply loader entry'),
     'every row in the composition — including the web-only settings row — applied')
-  assert(orchLine.includes('ROUTER-E2E: turn ran on fake/fake-smart'),
-    'orchestration mode auto still routes the turn to the Smart tier model')
+  assert(orchLine.includes(`ROUTER-E2E: turn ran on ${EXPECTED_MODEL}`),
+    'orchestration mode auto still routes the turn through the same carrier contract')
   // NOT asserted here: the router's `ctx.logger.warn` self-check text. Cordis's
   // logger only fills a 1000-entry memory ring, and no shipped DSH composition
   // registers an exporter, so plugin log lines never reach stdout in ANY

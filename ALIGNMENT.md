@@ -1385,6 +1385,90 @@ CLI 退出码 1、无输出。原因在 `packages/core/agent-loop/src/agent.ts:2
 - 只对比了 `dsh-agent-loop` 的关键行，没有逐包对比 rc.2 与 rc.3。
 - 上游是否把 0.2.2 的冻结视为永久设计，未获确认；需要 issue 追踪。
 
+## R18：DSH 0.2.2 的第二个载体 —— 同步预置 + 异步纠正（2026-12-07）
+
+**触发。** 桌面版升到 `0.2.2-rc.5` 后插件被拒：
+
+```
+dsh-shift-router@0.8.0 与 DSH 0.2.2-rc.5 不兼容（要求 engines.dsh >=0.2.0-rc.2 <0.2.2-alpha.2）
+```
+
+R17 的结论是"0.2.2 没有载体，钉死上限"。用户要求按 R17 未尝试的第二条路重开：
+用 `agent.model.select()` 在快照之前写入选择。本轮核实了那条路确实存在。
+
+### R18.1 结论：预置点在 `agent/inbox/inserted`，不在 `agent/pre-step`
+
+`0.2.2` 的 agent-loop 里，顺序是：
+
+| 步骤 | 位置 | 同步性 |
+|---|---|---|
+| `send()` → `inbox.splice()` → emit `agent/inbox/inserted` | `agent-loop/src/inbox.ts:223-229` | 同步 |
+| `send()` → `wakeDriver()` | `agent-loop/src/agent.ts:171-176` | 同步，晚于上一条 |
+| turn 启动 → `preStep` → `this.model.current()` 快照 | `agent-loop/src/agent.ts:294` | 早于 pre-step |
+| `agent/pre-step` waterfall | `agent-loop/src/agent.ts:302` | **晚于快照** |
+
+所以 `agent/pre-step` 里 `select()` 只影响下一步；`agent/inbox/inserted` 里 `select()` 影响本步。
+这是本轮唯一的新事实，也是 R17 判"无载体"时没测到的点。
+
+### R18.2 双协议设计
+
+不靠版本号分流，靠探测 `typeof agent.model?.select === 'function'`：
+
+| 载体 | DSH 代 | 变更机制 |
+|---|---|---|
+| `request` | `0.2.0-rc.2` … `0.2.1-rc.x` | `agent/request` 覆写 wire config（原行为，未改） |
+| `select` | `0.2.2-alpha.2`+ | `inbox/inserted` 同步预置 + `pre-step` 用 `select()` 纠正下一步 |
+
+同一份产物同时支持两代；`engines.dsh` 抬到 `>=0.2.0-rc.2 <0.2.3-0`。
+
+### R18.3 已实测的能力边界
+
+| 假设 | 结论 | 依据 |
+|---|---|---|
+| `inserted` 早于快照 | ✅ | `inbox.ts:223-229` 在 `agent.ts:294` 之前；`send()` 里 `splice` 在 `wakeDriver` 之前 |
+| `inserted` 是同步 emit | ✅ | `dispatch.ts` 的 `emit` 为 fire-and-forget，监听器抛错只记日志 |
+| 重复 `select()` 同一 selection 是 no-op | ✅ | `agent/src/model-selection.ts` 的 `AgentModel.select` 有 `sameModelSelection` 早退 |
+| 0.2.2 有 turn 前的异步钩子 | ❌ | `agent.ts:289` 之前只有 `claim` 与 `wakeDriver` |
+
+### R18.4 明确的语义降级（必须写进文档）
+
+`select` 载体上，"异步 Judge 决定本步模型"不成立：
+
+- 单步轮 = 会话级选择。Judge 的判定只作用于下一步。
+- 多步工具轮：第 1 步用预置 tier，第 2..n 步用 Judge 的判定。
+- `/route-force` 仍精确（走预置路径，能命中第 1 步）。
+- 新增 `routing.initialTier`（默认 `fast`），作为"尚未有判定"时的起始 tier。
+
+不采用 reject + 重入队：R17.3 已实测 `wakeDriver()` 对运行中的 driver 丢弃唤醒，
+重入队的消息无人领取。该路径依赖未公开的唤醒语义，不重试。
+
+### R18.5 验收结果（2026-12-08）
+
+同一份产物，两个宿主代，e2e 全绿，且**模型不同**——这正是载体差异的证据：
+
+| 宿主 | 载体 | 单轮对话实际模型 | 说明 |
+|---|---|---|---|
+| `0.2.1-rc.5` | `request` | `fake/fake-smart` | Judge 判定升级在本轮生效 |
+| `0.2.2-rc.5` | `select` | `fake/fake-fast` | 预置先写，Judge 只作用于下一步 |
+
+e2e overlay 把 `routing.initialTier` 钉成 `fast`。若用默认 `smart`，两代都会打印
+`fake-smart`，预置坏掉与 Judge 正常工作就无法区分。
+
+首次在 `0.2.2-rc.5` 上跑 e2e 时三条路由断言全挂，输出 `fake/fake-fast`。那不是缺陷，
+是 §2.3 的语义在起作用；因此修的是断言而不是实现。随后补了 `routing.initialTier`：
+默认 `fast` 会让未经判定的首轮静默降级，改成 `smart`。
+
+### R18.6 残余风险
+
+- `agent.inbox` / `agent.model` 均为公开类型面（`dsh-agent` 的 `runtime-types.ts`），
+  但上游无兼容性承诺。探测失败时降级为"不路由 + 一条日志"，不抛错。
+- `inserted` 在每个插入点都触发（含运行时上下文注入、steering、工具
+  `additionalContexts`），因此预置必须做等值判断，否则会刷出大量 `model/selection`
+  与切换通知。已由 `tests/carrier.test.ts` 的幂等用例钉住。
+- `select` 载体上 failover 无法在同一 step 内重试（选择已冻结），只能标记 cooldown
+  并把选择指向下一个健康模型。用户可见后果：失败的那一步不会被救回。
+- 未在 `0.2.0-rc.2` / `0.2.1-rc.1` 上重跑 e2e；`request` 分支代码未改动，风险低。
+
 ## 明确不对齐（附理由）
 
 规范清单只有一处：**SPEC §16**（每条附理由，含上游开发流程约束这类非产品行为）。本审计不再

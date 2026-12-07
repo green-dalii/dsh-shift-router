@@ -14,6 +14,13 @@
 /** The two routing tiers */
 export type Tier = 'fast' | 'smart'
 
+/**
+ * Which model-selection contract the running harness offers (SPEC §2.2). Kept
+ * structural here so `types.ts` stays free of a runtime import from
+ * `carrier.ts` (which imports `tier.ts`, which imports this module).
+ */
+export type Carrier = 'request' | 'select'
+
 /** All tier labels */
 export const TIERS: readonly Tier[] = ['fast', 'smart'] as const
 
@@ -141,6 +148,15 @@ export interface RoutingConfig {
    * selection (like `enabled: false`); commands and telemetry still work.
    */
   mode: 'auto' | 'manual' | 'off'
+  /**
+   * The tier used for a step the Judge has not judged yet (SPEC §2.3).
+   *
+   * Only reachable on the `select` carrier, where a step's model is snapshotted
+   * before `agent/pre-step` runs. The first turn of a session therefore runs
+   * before any verdict exists; `smart` is the safe default because a router
+   * must never silently run unjudged work on the cheap tier.
+   */
+  initialTier: Tier
   /** LLM Judge timeout in ms */
   judgeTimeout: number
   /** Max output tokens for a single Judge call. */
@@ -430,6 +446,7 @@ export const DEFAULT_CONFIG: ShiftRouterConfig = {
   },
   routing: {
     mode: 'auto',
+    initialTier: 'smart',
     judgeTimeout: 5000,
     judgeMaxTokens: 4000,
     judgePromptCap: 6000,
@@ -564,6 +581,19 @@ export interface RouterState {
    * be half-released.
    */
   releaseTurn: boolean
+  /**
+   * Whether a Judge verdict has ever decided this session's tier. Until it has,
+   * the `select` carrier's pre-set uses `routing.initialTier` instead of
+   * `currentTier` (SPEC §2.3) — unjudged work must not be silently downgraded.
+   */
+  decided: boolean
+  /**
+   * The harness's model-selection contract, probed once from the agent's shape
+   * (SPEC §2.2). `null` until the first probe.
+   */
+  carrier: Carrier | null
+  /** One warning per agent when `agent.model.select()` throws. */
+  selectFailureReported: boolean
   /** Result of the last orchestration acceptance audit (C1), or null. */
   lastAudit: OrchestrationAudit | null
   /**

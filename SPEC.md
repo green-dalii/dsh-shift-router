@@ -38,7 +38,9 @@ a transport layer.
 | Responsibility | Mechanism |
 |---|---|
 | Per-turn classification | `agent/pre-step` waterfall (`step === 1`), top-level agents only |
-| Wire-model selection | `agent/request` waterfall (returns a replaced `LlmCallConfig`) |
+| Wire-model selection (`carrier: request`) | `agent/request` waterfall (returns a replaced `LlmCallConfig`) — §2.2 |
+| Wire-model selection (`carrier: select`) | `agent/inbox/inserted` (synchronous pre-set) + `agent.model.select()` (correction) — §2.3 |
+| Carrier probe | `typeof agent.model?.select === 'function'`, never a version string — §2.3 |
 | Runtime failover | `agent/request-error` waterfall (cooldown + `{ kind: 'retry' }`) |
 | Turn teardown | `agent/turn-stopping` serial event |
 | Orchestration caps | `tools/pre-execute` (`{ kind: 'deny' }`) + `tools/result` |
@@ -222,8 +224,13 @@ decision (§9). Once the switch is applied, `state.currentTier` and
 While the router is enabled (`enabled && routing.mode === 'auto'`), the router
 **owns model selection**:
 
-- `agent/request` re-resolves the current tier's best healthy model on **every
-  step** and replaces the incoming config when it differs.
+- Under `carrier: request` (§2.2), `agent/request` re-resolves the current
+  tier's best healthy model on **every step** and replaces the incoming config
+  when it differs.
+- Under `carrier: select` (§2.3), the router writes its choice through
+  `agent.model.select()` before step preparation instead of replacing the wire
+  config. `agent/request` then only records the wire facts; it never changes
+  provider, model, or reasoning effort.
 - A tier change is recorded (`state.currentTier`) even when both tiers resolve
   to the same provider/model — the tier identity, not the model id, carries the
   decision.
@@ -232,6 +239,92 @@ While the router is enabled (`enabled && routing.mode === 'auto'`), the router
 - The Judge's own model is never the Smart tier's model: the default source is
   the fast chain, and a configured source (§6.4) is one the user set for judging
   (§6.3).
+
+### 2.2 Carrier capability (normative)
+
+DSH has shipped two incompatible contracts for "which model serves this step".
+The router supports both from one artifact by **probing the runtime**, never by
+reading a version string:
+
+```ts
+const carrier = typeof (agent as { model?: { select?: unknown } }).model?.select === 'function'
+  ? 'select'
+  : 'request'
+```
+
+| Carrier | DSH generations | How the router selects the model |
+|---|---|---|
+| `request` | `0.2.0-rc.2` … `0.2.1-rc.x` | `agent/request` waterfall returns a replaced `LlmCallConfig` (§2.1) |
+| `select` | `0.2.2-alpha.2` and later | `agent.model.select()` before step preparation (§2.3) |
+
+Rules:
+
+1. **The probe reads structure, not identity.** No `engines.dsh` range is
+   consulted at runtime: a version string cannot distinguish a patched host
+   from an unpatched one, and the range is a packaging declaration, not a
+   capability bit.
+2. **A missing probe degrades, never throws.** An `agent` without `model.select`
+   is a `request` carrier. A listener that throws would abort a turn, so the
+   `agent/inbox/inserted` handler is total: every failure path logs and returns.
+3. **`agent/request` never proposes a provider/model change on a `select`
+   carrier.** `@deepseek-ai/dsh-agent-loop` rejects such a proposal with a hard
+   error (`"…after step preparation fixed…"`), which would fail the whole turn.
+   On that carrier the handler only records `lastRequestProvider/Model` (§8.4).
+4. **Failover on a `select` carrier is step-boundary, not attempt-bound.** The
+   step's selection is frozen once preparation starts, so a retry cannot move to
+   another model. The router marks the model into cooldown and calls
+   `agent.model.select()` for the **next** step instead of returning
+   `{ kind: 'retry' }` (§8.5).
+
+### 2.3 The `select` carrier: synchronous pre-set plus asynchronous correction
+
+On a `select` carrier the loop snapshots the step's provider/model **before**
+dispatching `agent/pre-step`:
+
+```
+agent/inbox/inserted        (synchronous emit, before the driver wakes)
+  └─ router pre-sets the tier's model via agent.model.select()
+       ↓
+turn start → preStep: const selection = this.model.current()   ← snapshot
+       ↓
+agent/pre-step waterfall   (router runs the Judge here; too late for this step)
+```
+
+So the router uses two channels:
+
+1. **Pre-set (synchronous).** On `agent/inbox/inserted`, while `routing.mode ===
+   'auto'` and the agent is routable, the router resolves the **current tier's**
+   best healthy model and calls `agent.model.select()` — but only when the
+   target differs from `agent.model.current()`, so an unrelated insertion
+   (runtime-context injection, steering, a tool's `additionalContexts`) is a
+   no-op. The tier comes from `/route-force` when set, else the state's
+   `currentTier`, which starts at `fast` and is what every later turn inherits.
+2. **Correction (asynchronous).** `agent/pre-step` still runs the Judge and
+   still records `state.currentTier`; its effect lands on the **next** step
+   through `select()`. A multi-step turn therefore runs step 1 on the pre-set
+   tier and steps 2..n on the Judge's verdict; a single-step turn runs entirely
+   on the pre-set tier, which makes per-turn routing behave as **session-level**
+   routing on this carrier.
+
+Normative consequences, all of them observable:
+
+- The Judge's verdict for the current turn is **not** applied to the current
+  turn's first step. The state's initial tier — `fast` — is what the very first
+  turn of a session uses; `/route-force` changes it explicitly.
+- `/route-force` remains exact: it is applied in the pre-set path, so it does
+  reach step 1.
+- The route notice (§13.1) reports the tier that **served the turn**, plus the
+  tier the Judge selected for the next step when they differ.
+- `agent/request` on this carrier must not change provider/model/effort
+  (§2.2 rule 3).
+
+**Why not reject-and-requeue.** Making the Judge decide the current turn would
+require rejecting the prepared step and re-entering the loop with the new
+selection. Measured on `0.2.2-rc.2`: `wakeDriver()` only latches a wake for a
+`maintenance` or aborted driver, so a message re-queued from a running driver is
+never claimed and the turn closes with no `user/message` at all (ALIGNMENT
+§R17.3, §R18.3). The pre-set channel is the only synchronous, public, and
+non-destructive point before the snapshot.
 
 ---
 
@@ -723,6 +816,25 @@ The failure is attributed to the exact provider/model this agent last put on the
 wire (`state.lastRequestProvider/Model`, recorded in `agent/request`), falling
 back to the router's current model. No transcript archaeology.
 
+### 8.5 Failover on a `select` carrier (normative)
+
+A `select`-carrier step's provider/model is frozen once preparation starts (§2.3),
+so `agent/request-error` **cannot** return `{ kind: 'retry' }` — the rebuild would
+re-propose the same route and the loop's guard would reject it, failing the turn
+with a harness error instead of a model error.
+
+The handler therefore does exactly two things on that carrier, in this order:
+
+1. Mark the failed model into its cooldown ladder (§8.1). This is what makes the
+   **next** selection skip it.
+2. Call `agent.model.select()` with the same tier's next healthy model, so the
+   next step begins on a healthy route.
+
+It returns `undefined` (delegating to `next()`), so the loop reports the original
+failure and closes the step. The user-visible consequence, stated plainly: on a
+`select` carrier a failover does not save the step that failed; it saves the next
+one. On a `request` carrier the retry still happens inside the same step.
+
 ---
 
 ## 9. Telemetry and cost
@@ -885,7 +997,7 @@ drafts regardless of which service arrived.
 
 #### 12.1.1 The `engines.dsh` declaration (normative)
 
-The bundle declares `engines.dsh = ">=0.2.0-rc.2 <0.2.2-alpha.2"`. Since the
+The bundle declares `engines.dsh = ">=0.2.0-rc.2 <0.2.3-0"`. Since the
 `0.2.1` generation this field, when present, decides compatibility **alone** —
 the shipped evaluator (`@deepseek-ai/dsh-app-boot`
 `evaluatePluginCompatibility`) compares the range against the running version
@@ -895,27 +1007,32 @@ with `semver.satisfies(..., { includePrerelease: true })` and **ignores
 Consequence this contract depends on: under `includePrerelease: true`, a plain
 `<0.3.0` ceiling **admits** `0.3.0-rc.x` prereleases, so the ceiling names the
 first rejected prerelease instead. The admitted set (`0.2.0-rc.2`, `0.2.1-rc.1`,
-`0.2.1-rc.2`, `0.2.1-rc.5`) and the rejected set (`0.1.5-rc.2`, `0.2.2-alpha.2`,
-`0.2.2-rc.2`, `0.2.2-rc.3`, `0.3.0-rc.1`, `0.3.0`) are enforced by
-`tests/engines-dsh-compat.test.ts`, which calls the upstream evaluator itself —
-the declaration is load-bearing, not documentary.
+`0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-alpha.2`, `0.2.2-rc.2`, `0.2.2-rc.3`,
+`0.2.2-rc.5`) and the rejected set (`0.1.5-rc.2`, `0.2.3-alpha.1`, `0.3.0-rc.1`,
+`0.3.0`) are enforced by `tests/engines-dsh-compat.test.ts`, which calls the
+upstream evaluator itself — the declaration is load-bearing, not documentary.
 
-**Why the 0.2.2 ceiling exists (normative).** From `0.2.2-alpha.2` on,
-`@deepseek-ai/dsh-agent-loop` snapshots the step's provider/model **before**
-dispatching `agent/pre-step` and rejects any provider/model change a later
-`agent/request` listener proposes:
+**The ceiling is `<0.2.3–0`.** Both carriers are supported from one artifact
+(§2.2), so the 0.2.2 generation is admitted rather than fenced off. `–0`
+excludes every `0.2.3` prerelease, which is the first generation not audited.
+
+**Why 0.2.2 was previously excluded, and why that is now solvable
+(normative).** From `0.2.2-alpha.2` on, `@deepseek-ai/dsh-agent-loop` snapshots
+the step's provider/model **before** dispatching `agent/pre-step` and rejects
+any provider/model change a later `agent/request` listener proposes:
 
 > `agent "<id>": agent/request proposed "<p>/<m>" after step preparation fixed
 > "<p>/<m>"; use agent.model.select() before step preparation`
 
-`agent.model.select()` records session state that governs the **next** step, so
-the step a router just classified keeps the previous selection, and no pre-turn
-hook exists. The §7 routing contract (per-turn provider/model override in
-`agent/request`) therefore has no carrier on 0.2.2; admitting that generation
-would make every routed turn fail. The ceiling is rejected until the carrier
-offers a pre-step selection hook (ALIGNMENT §R17).
-Cliente UI changes in a future 0.3.0 generation need an audit before that
-ceiling moves (ALIGNMENT §R15.11).
+`agent.model.select()` records session state that governs the **next** step, and
+no pre-turn hook exists. v0.8.0 therefore fenced the generation off (§R17). v0.9.0
+instead uses the two-channel design in §2.3 — a synchronous pre-set on
+`agent/inbox/inserted`, which does run before the snapshot, plus asynchronous
+correction through `select()` — and pays the documented per-turn precision loss
+on that carrier.
+
+The 0.3.0 generation still needs a UI and event-surface audit before the ceiling
+moves again (ALIGNMENT §R15.11).
 
 ### 12.2 Where the model lists come from (normative)
 
@@ -1021,8 +1138,11 @@ not have (§R4, §R6.5).
 ### 13.1 Route notices (normative)
 
 A decision that changes which model serves the conversation is written **into** the
-session. The router never changes the session's selected model (it overrides the wire
-model per request, §1.1), so nothing else would announce it.
+session. On a `request` carrier the router never changes the session's selected model
+(it overrides the wire model per request, §1.1), so nothing else would announce it.
+On a `select` carrier the session selection **is** what the router writes, so the
+harness emits its own `model changed` notice as well; the router's notice stays,
+because it is the only one that names the tier, the Judge's verdict and the reason.
 
 - **Channel.** The `agent/pre-step` waterfall: await `next()`, pass a `reject` decision
   through untouched, and otherwise return it plus one `createUserMessage`
@@ -1051,6 +1171,10 @@ model per request, §1.1), so nothing else would announce it.
   transition through `boundContextSummary` (the platform's 120-char bound).
 - **English**, because the message enters the next request and the Judge's `reason` is
   already an English phrase.
+- **Per carrier.** On a `request` carrier the transition is the wire model the current
+  step runs on. On a `select` carrier the transition is the model the router selected;
+  when the Judge's verdict only reaches the next step (§2.3) the notice states that,
+  so the line never claims a step ran somewhere it did not.
 - **Not covered (deferred).** A mid-turn failover switch (no message channel inside a
   request attempt; the next turn's notice reports the model it actually runs) and
   `/route-force` (the command itself is the user's visible act).

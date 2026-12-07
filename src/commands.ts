@@ -129,6 +129,7 @@ export interface ConfigField {
 export const CONFIG_FIELDS: ConfigField[] = [
   { path: 'enabled', type: 'boolean' },
   { path: 'routing.mode', type: 'enum', enum: ['auto', 'manual', 'off'] },
+  { path: 'routing.initialTier', type: 'enum', enum: ['fast', 'smart'] },
   { path: 'routing.judgeTimeout', type: 'number', hint: 'ms' },
   { path: 'routing.judgeMaxTokens', type: 'number' },
   { path: 'routing.judgePromptCap', type: 'number' },

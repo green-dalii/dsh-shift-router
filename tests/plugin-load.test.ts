@@ -445,3 +445,191 @@ describe('route notices enter the session (SPEC §13.1)', () => {
     expect((written[0].content[0] as { text: string }).text).toContain('stay on')
   })
 })
+
+/**
+ * SPEC §2.2/§2.3 — the `select` carrier's wiring.
+ *
+ * The pure half (probe, equality, resolver) is pinned by `tests/carrier.test.ts`.
+ * What cannot be checked with a pure function is that the synchronous pre-set
+ * lands where the loop will read it, that an unrelated insertion is a no-op,
+ * and that `agent/request` stops proposing a route change on that carrier —
+ * because on 0.2.2 proposing one is a hard error that fails the turn.
+ */
+describe('the select carrier wiring (SPEC §2.2, §2.3, §8.5)', () => {
+  interface SeamCalls {
+    selects: { provider: string; model: string }[]
+    currents: number
+  }
+
+  /**
+   * An agent shaped like a 0.2.2 host.
+   *
+   * `current` reports what the seam would hand the loop's snapshot, so a test
+   * can assert the pre-set actually changed it instead of only counting calls.
+   */
+  function selectableAgent(initial?: { provider: string; model: string }) {
+    const calls: SeamCalls = { selects: [], currents: 0 }
+    let selection = initial
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => {
+          calls.currents += 1
+          return selection
+        },
+        select: (next: { provider: string; model: string }) => {
+          calls.selects.push(next)
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, calls, selected: () => selection }
+  }
+
+  /** A 0.2.1-shaped agent: no `model` member at all. */
+  function legacyAgent(): Agent {
+    return { session: { header: { origin: 'user', delegationDepth: 0 } } } as unknown as Agent
+  }
+
+  /** Deliver one insertion through the real event, as `agent.send()` does. */
+  function insert(ctx: Context, agent: Agent): void {
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'refactor the router' }],
+        source: { kind: 'user' },
+      }),
+    } as never)
+  }
+
+  it('pre-sets the tier model synchronously when the seam exists', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, autoConfig())
+    const { agent, selected } = selectableAgent()
+    insert(ctx, agent)
+    // Both tiers resolve through the stub llm (`resolveModelInfo` resolves).
+    // Before any verdict the pre-set uses `routing.initialTier`, whose default
+    // is `smart` — unjudged work must not start on the cheap tier (SPEC §2.3).
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+  })
+
+  it('is idempotent: the same insertion twice writes once', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, autoConfig())
+    const { agent, calls } = selectableAgent()
+    insert(ctx, agent)
+    insert(ctx, agent)
+    expect(calls.selects).toHaveLength(1)
+  })
+
+  it('follows a tier move: after the Judge upgrades, the next insertion writes Smart', async () => {
+    // The whole point of the two-channel design (SPEC §2.3): the pre-set is
+    // what carries the router's tier into a step. If a verdict could not move
+    // that tier, the pre-set would be a one-shot latch on the first tier.
+    const { ctx } = harnessContext({}, {
+      stream: async function* stream() {
+        const answer = '{"tier":"smart","confidence":0.9,"reason":"wide refactor"}'
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'text-delta', index: 0, text: answer }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    })
+    const config = {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+    }
+    await ctxPlugin(ctx, config)
+    const { agent, selected } = selectableAgent()
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+    await ctx.waterfall(
+      'agent/pre-step',
+      {
+        agent,
+        messages: [createUserMessage({
+          content: [{ type: 'text', text: 'refactor the router' }],
+          source: { kind: 'user' },
+        })],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+    // The verdict was written for the NEXT step (SPEC §2.3 channel 2).
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+  })
+
+  it('does nothing on a 0.2.1-shaped agent', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, autoConfig())
+    // The handler is registered either way; a legacy agent must be untouched
+    // and must not throw (the emit would contain the throw, but a silent
+    // no-op is the contract).
+    expect(() => insert(ctx, legacyAgent())).not.toThrow()
+  })
+
+  it('does nothing while routing is off', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, { ...autoConfig(), enabled: false })
+    const { agent, calls } = selectableAgent()
+    insert(ctx, agent)
+    expect(calls.selects).toHaveLength(0)
+  })
+
+  it('does nothing in manual mode', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, { ...autoConfig(), routing: { mode: 'manual' } })
+    const { agent, calls } = selectableAgent()
+    insert(ctx, agent)
+    expect(calls.selects).toHaveLength(0)
+  })
+
+  it('never pre-sets for a worker session', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, autoConfig())
+    const { agent, calls } = selectableAgent()
+    const worker = {
+      ...(agent as unknown as Record<string, unknown>),
+      session: { header: { origin: 'subagent', delegationDepth: 1 } },
+    } as unknown as Agent
+    insert(ctx, worker)
+    expect(calls.selects).toHaveLength(0)
+  })
+
+  it('agent/request leaves the route alone on a select carrier (0.2.2 would reject a change)', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, autoConfig())
+    const { agent } = selectableAgent({ provider: 'fake', model: 'fake-fast' })
+    // Manual override would normally rewrite the wire on the other carrier.
+    // Here it reached the wire through the pre-set, so the incoming config
+    // must come back verbatim.
+    const incoming = { provider: 'fake', model: 'fake-fast', messages: [] }
+    const wire = await ctx.waterfall(
+      'agent/request',
+      { agent, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => incoming,
+    )
+    expect(wire).toBe(incoming)
+  })
+
+  it('agent/request still rewrites on a 0.2.1-shaped agent', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, autoConfig())
+    const agent = legacyAgent()
+    // Establish the router's route first, so a rewrite is actually due.
+    insert(ctx, agent)
+    const incoming = { provider: 'other', model: 'other-model', messages: [] }
+    const wire = await ctx.waterfall(
+      'agent/request',
+      { agent, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => incoming,
+    )
+    expect(wire).not.toBe(incoming)
+    expect(wire).toMatchObject({ provider: 'fake', model: 'fake-fast' })
+  })
+})

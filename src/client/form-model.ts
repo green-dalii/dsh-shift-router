@@ -111,6 +111,7 @@ export interface CardField {
 export const CARD_FIELDS: readonly CardField[] = [
   { path: 'enabled', section: 'enabled', display: 'general', key: 'enabled', type: 'boolean', labelKey: 'f.enabled', hintKey: 'h.enabled' },
   { path: 'routing.mode', section: 'routing', display: 'routing', key: 'mode', type: 'enum', enum: ['auto', 'manual', 'off'], optionLabels: { auto: 'o.routingMode.auto', manual: 'o.routingMode.manual', off: 'o.routingMode.off' }, labelKey: 'f.routingMode', hintKey: 'h.routingMode' },
+  { path: 'routing.initialTier', section: 'routing', display: 'routing', key: 'initialTier', type: 'enum', enum: ['fast', 'smart'], optionLabels: { fast: 'o.initialTier.fast', smart: 'o.initialTier.smart' }, labelKey: 'f.initialTier', hintKey: 'h.initialTier' , advanced: true },
   { path: 'routing.judgeTimeout', section: 'routing', display: 'routing', key: 'judgeTimeout', type: 'number', min: 1, max: 120000, unit: 'ms', group: 'g.judge', labelKey: 'f.judgeTimeout', hintKey: 'h.judgeTimeout' , advanced: true },
   { path: 'routing.judgeMaxTokens', section: 'routing', display: 'routing', key: 'judgeMaxTokens', type: 'number', min: 1, max: 100000, unit: 'tokens', group: 'g.judge', labelKey: 'f.judgeMaxTokens', hintKey: 'h.judgeMaxTokens' , advanced: true },
   { path: 'routing.judgePromptCap', section: 'routing', display: 'routing', key: 'judgePromptCap', type: 'number', min: 1, max: 1000000, unit: 'chars', group: 'g.judge', labelKey: 'f.judgePromptCap', hintKey: 'h.judgePromptCap' , advanced: true },

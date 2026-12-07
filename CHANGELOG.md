@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-08
+
+Baseline: **the DSH ceiling moves from `<0.2.2-alpha.2` to `<0.2.3-0`**. The
+0.2.2 generation is now supported through a second model-selection carrier
+instead of being fenced off (ALIGNMENT §R18, SPEC §2.2/§2.3). No configuration
+migration is required.
+
+### Added
+
+- **Dual model-selection carrier.** The plugin probes `typeof agent.model.select`
+  instead of reading a version string, and switches through whichever contract
+  the host offers: the `agent/request` wire replacement on 0.2.0/0.2.1, or a
+  synchronous pre-set on `agent/inbox/inserted` plus `agent.model.select()`
+  correction on 0.2.2+. Desktop builds on `0.2.2-rc.2` … `0.2.2-rc.5` load and
+  route again.
+- **`routing.initialTier`** (`fast` | `smart`, default `smart`). On a `select`
+  carrier a session's first turn runs before any verdict exists; this decides
+  which tier it uses. `smart` keeps unjudged work off the cheap tier.
+- `tests/carrier.test.ts` (22 cases): total probing (hostile, absent and partial
+  seams), route equality including the omitted effort, and pre-set resolution
+  with cooldowns and `/route-force`.
+- `tests/plugin-load.test.ts`: eight wiring cases for the `select` carrier —
+  the synchronous pre-set lands, an unrelated insertion is a no-op, a worker
+  session is untouched, `agent/request` stops proposing a route change, and the
+  verdict reaches the next step.
+
+### Changed
+
+- **`agent/request` no longer proposes a provider/model change on a `select`
+  carrier.** It only records the wire facts. Proposing one is a hard error
+  upstream and would fail the whole turn.
+- **Failover is step-boundary on a `select` carrier (SPEC §8.5).** The failed
+  model is cooled down and the *next* step moves to a healthy model of the same
+  tier; the failing step is not retried, because its selection is frozen.
+- **`engines.dsh` is `>=0.2.0-rc.2 <0.2.3-0`**, and the compatibility matrix
+  admits `0.2.2-alpha.2` … `0.2.2-rc.5` while rejecting `0.2.3-alpha.1` and up.
+
+### Fixed
+
+- The route notice on a `select` carrier no longer claims the running step used
+  a model the Judge only selected for the next one.
+
+### Known limitations
+
+- **On 0.2.2+ a single-turn chat is session-level routing.** The step's model is
+  snapshotted before `agent/pre-step`, so the Judge's verdict steers the next
+  step. Multi-step tool turns still get judged routing from step 2 on.
+  `/route-force` remains exact. Removing this needs an upstream pre-snapshot
+  async hook (tracked as a ROADMAP P2 item).
+- `agent/inbox/inserted` is the only pre-snapshot public point, and it is a
+  synchronous emit. The pre-set therefore reads the memoized availability map,
+  which is refilled at load and on every config refresh.
+
 ## [0.8.0] - 2026-11-15
 
 Baseline: DSH floor unchanged at `0.2.0-rc.2`; audited against `0.2.1-rc.5` and

@@ -13,7 +13,7 @@
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/dsh-shift-router?logo=npm)](https://www.npmjs.com/package/dsh-shift-router)
-[![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%86%92%200.2.1--rc.5-blue)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%86%92%200.2.2--rc.5-blue)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-green)](https://nodejs.org)
 [![Tests](https://img.shields.io/badge/tests-459%20passing-brightgreen)](#开发)
 [![Coverage](https://img.shields.io/badge/coverage-82.14%25%20lines-green)](.github/workflows/ci.yml)
@@ -128,6 +128,7 @@ Fast 与 Smart 模型（Fast 链默认同时充当裁判链）、什么样的模
 | `tiers.fast.models` | `[]` | Fast 层模型链（`provider/model` + `priority`）；同时也是裁判的默认来源 |
 | `tiers.smart.models` | `[]` | Smart 层模型链 |
 | `routing.mode` | `auto` | `auto`（默认）：裁判 + 路由 + 故障转移 + 编排；`manual`：无裁判，仅显式 `/route-force` 覆盖；`off`：模型选择完全被动（命令/遥测仍可用） |
+| `routing.initialTier` | `smart` | 尚未被裁判判定过的轮次用哪一档。只在 DSH 0.2.2+ 上可触发（SPEC §2.3）；`smart` 保证未判定的工作不落到便宜档 |
 | `routing.judgeTimeout` | `5000` | 裁判调用超时（毫秒）。`decision` 模式下下限被抬高到 15000——实测一次决策判定需要 1.4–6.6 秒 |
 | `routing.judgeMaxTokens` | `4000` | 单次裁判调用最大输出 token |
 | `routing.judgePromptCap` | `6000` | 发送给裁判的最大 prompt 字符数（限制裁判成本） |
@@ -172,8 +173,10 @@ Fast 与 Smart 模型（Fast 链默认同时充当裁判链）、什么样的模
 
 - **位置（DSH 0.2.0-rc.2 及以后）**：左侧栏 **「插件」** 页 → `dsh-shift-router` 卡片 → `shift-router` 行 → 该行的「配置」按钮。完整表单同时出现在 bundle 自己的页面上，两条路径都能到。卡片注册进 `plugins.row.config`（键 `dsh-shift-router#shift-router`）与 `plugins.bundle.config`（键 `dsh-shift-router`），两者都由官方 `dsh-client-ui-plugin-manager` 声明（0.2.1-rc.2 仍原样保留）；设置传输用 `ctx.configForms`。
 - **位置（≤ 0.1.5-rc.x）**：设置 → 内置插件 → 可配置页；卡片占用 keyed 的 `settings.plugin.item` 单元格（`key: 'shift-router'`），传输用 `ctx.settingsScope`。每一代只声明三个槽位里的一个，所以面向另一代的注册保持静止。
-- **支持的 DSH 范围**：`engines.dsh = ">=0.2.0-rc.2 <0.2.2-alpha.2"`。0.2.1 起**该字段单独决定兼容性**（上游 `evaluatePluginCompatibility`：`engines.dsh` 声明后 peer 不再参与门禁）；单元门禁直接调用上游评估器，见 `tests/engines-dsh-compat.test.ts`。
-- **0.2.2 被刻意拒绝。** 该代在 `agent/pre-step` 之前就快照了本步的 provider/model，并在 `agent/request` 阶段禁止改动，按轮路由没有可用的切换钩子。上限的作用是让不兼容的宿主拒绝安装，而不是装上去后每一轮路由都失败；完整诊断见 ALIGNMENT §R17。
+- **支持的 DSH 范围**：`engines.dsh = ">=0.2.0-rc.2 <0.2.3-0"`。0.2.1 起**该字段单独决定兼容性**（上游 `evaluatePluginCompatibility`：`engines.dsh` 声明后 peer 不再参与门禁）；单元门禁直接调用上游评估器，见 `tests/engines-dsh-compat.test.ts`。
+- **两种模型选择载体，同一份产物。** DSH 0.2.0/0.2.1 允许插件在 `agent/request` 里替换 wire 模型；0.2.2 则在 `agent/pre-step` **之前**就快照本步的 provider/model，并拒绝之后的改动。插件探测 agent 的结构，用宿主提供的那一套——不查版本号，也不出第二个构建。
+- **0.2.2+ 上会变什么。** 那里必须用 `agent.model.select()` 在步骤准备之前写入选择，而唯一够早的公开时机是收件箱的同步插入。因此**单步对话跑在"读到提示词之前"选定的档位上**，Judge 的判定作用于**下一步**。`/route-force` 仍然精确；多步工具轮的第一步之后，每一步仍按判定路由。`routing.initialTier`（默认 `smart`）决定这个未经判定的首轮。完整契约见 SPEC §2.3，诊断过程见 ALIGNMENT §R18。
+- **0.2.2+ 上的故障转移会降级。** 失败的步骤不会在同一步内换模型重试（它的选择已冻结）；失败会如实上报，由**下一步**换到同档位的健康模型（SPEC §8.5）。
 - **能力**：以表单编辑全部**标量**叶子字段（开关、数字、枚举）**以及模型链**（两层，外加一条专用裁判链），分七个分组（通用 / 模型 / 路由 / 编排 / 故障转移 / 遥测 / 日志与体验），路由分组下再分子组（裁判 / 裁判来源 / 决策窗口 / 缓存感知）。控件只在与当前选择相关时出现——选定裁判来源就只显示该来源自己的设置，其余隐藏——且任何下拉都不会出现原始配置取值。标量字段采用紧凑的「设置行」版式——左侧标签 + 说明，右侧同行右对齐控件——每个字段只占一行，不再上下堆叠三层。控件全部使用宿主平面设计令牌：开关用拨动开关（浅色/深色主题下对比度都清晰）、枚举用带箭头的下拉、数字输入框内嵌单位后缀（`ms`、`tokens`、`0–1` 等）、模型链用有序行编辑器——**行的顺序就是层内回退顺序**：优先命中排在最前的可用模型，其余作为后备。**provider/model 下拉自动载入 DSH 运行时模型目录**（`llm.models`，与设置页模型目录同源）：只列出当前有模型清单的 provider，无休眠目录噪音，且插件不硬编码任何模型，跟随任何部署的 DSH 实际配置。另有「自定义…」入口填写目录之外的取值。分段保存、单字段恢复默认与覆盖标记与官方卡片完全一致。
 - **边界**：仅 `pricing`（可选的 USD 计价表）仍由 `/router config` 或 patch 行编辑；模型链——两层以及裁判那条——都可以在卡片中直接编辑。
 - **构建**：`npm run build` 会同时产出 host 产物（`dist/index.js`）与 client 产物（`dist/client.js`）。client 模块通过 `dsh.client` manifest 被 `dsh-client-modules` 扫描，**要求插件以包名（`dsh-shift-router`）挂载**——源码检出式 patch（`name: '/path/dist/index.js'`）不会提供卡片。
