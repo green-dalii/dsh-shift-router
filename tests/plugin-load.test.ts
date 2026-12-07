@@ -1507,3 +1507,194 @@ describe('failover is step-boundary on a select carrier (SPEC §8.5)', () => {
     expect(action).toEqual({ kind: 'retry' })
   })
 })
+
+/**
+ * SPEC §2.3 channel 2 — "a multi-step turn runs step 1 on the pre-set tier and
+ * steps 2..n on the Judge's verdict".
+ *
+ * That sentence is the whole justification for accepting the carrier's
+ * downgrade: if the verdict did NOT reach step 2, a `select` host would degrade
+ * every turn to session-level routing and the two-channel design would buy
+ * nothing. Nothing tested it, so it is pinned here by driving the real sequence:
+ * pre-set, step 1 pre-step (the Judge upgrades), then a tool continuation and
+ * step 2's pre-step, watching what the seam holds at each boundary.
+ */
+describe('the verdict reaches step 2 of a multi-step turn (SPEC §2.3)', () => {
+  function selectableAgent() {
+    let selection: { provider: string; model: string } | undefined
+    const writes: { provider: string; model: string }[] = []
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          writes.push(next)
+          selection = next
+        },
+      },
+    }
+    return { agent: agent as unknown as Agent, writes, selected: () => selection }
+  }
+
+  function insert(ctx: Context, agent: Agent, text: string, source: Record<string, unknown>): void {
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text }],
+        source: source as never,
+      }),
+    } as never)
+  }
+
+  function preStep(ctx: Context, agent: Agent, step: number, messages: UserMessage[]) {
+    return ctx.waterfall(
+      'agent/pre-step',
+      { agent, messages, turn: 1, step, signal: new AbortController().signal },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+  }
+
+  it('step 1 runs the pre-set tier and step 2 runs the Judge tier', async () => {
+    const { ctx } = harnessContext({}, {
+      stream: async function* stream() {
+        const answer = '{"tier":"smart","confidence":0.95,"reason":"complex task"}'
+        yield { type: 'text-delta', index: 0, text: answer }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    })
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto', initialTier: 'fast' },
+    })
+    const { agent, selected } = selectableAgent()
+    const prompt = [createUserMessage({
+      content: [{ type: 'text', text: 'design a migration plan' }],
+      source: { kind: 'user' },
+    })]
+    insert(ctx, agent, 'design a migration plan', { kind: 'user' })
+    // Step 1's model was snapshotted from the pre-set BEFORE this waterfall.
+    const atStepOne = selected()
+    expect(atStepOne).toEqual({ provider: 'fake', model: 'fake-fast' })
+    await preStep(ctx, agent, 1, prompt)
+    // The Judge's upgrade was written for the NEXT step.
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+    // A tool continuation arrives, then step 2 begins.
+    insert(ctx, agent, 'tool output', { kind: 'runtime-context' })
+    await preStep(ctx, agent, 2, prompt)
+    // Step 2's snapshot therefore carries the verdict — the reason the
+    // two-channel design is worth its complexity.
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
+  })
+
+  it('a Fast verdict keeps a Fast multi-step turn on Fast', async () => {
+    const { ctx } = harnessContext({}, {
+      stream: async function* stream() {
+        const answer = '{"tier":"fast","confidence":0.95,"reason":"simple"}'
+        yield { type: 'text-delta', index: 0, text: answer }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    })
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto', initialTier: 'fast' },
+    })
+    const { agent, selected } = selectableAgent()
+    const prompt = [createUserMessage({
+      content: [{ type: 'text', text: 'small change' }],
+      source: { kind: 'user' },
+    })]
+    insert(ctx, agent, 'small change', { kind: 'user' })
+    await preStep(ctx, agent, 1, prompt)
+    insert(ctx, agent, 'tool output', { kind: 'runtime-context' })
+    await preStep(ctx, agent, 2, prompt)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-fast' })
+  })
+})
+
+/**
+ * SPEC §8.5 + §2.3 interaction — a mid-turn insertion must not undo a failover.
+ *
+ * After `agent/request-error` steers the next step onto a healthy model, the
+ * loop inserts a tool continuation, which fires `agent/inbox/inserted` again and
+ * re-runs the pre-set. If the pre-set ignored cooldowns it would resolve the
+ * model that just failed and overwrite the failover — silently sending the next
+ * step back to a route known to be down.
+ */
+describe('a mid-turn insertion does not undo a failover (SPEC §8.5)', () => {
+  it('keeps the failover route after the tool continuation is inserted', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: {
+          models: [
+            { provider: 'fake', model: 'fake-fast', priority: 1 },
+            { provider: 'fake', model: 'fake-alt', priority: 2 },
+          ],
+        },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      routing: { mode: 'auto', initialTier: 'fast' },
+    })
+    let selection: { provider: string; model: string } | undefined
+    const agent = {
+      session: { header: { origin: 'user', delegationDepth: 0 } },
+      model: {
+        current: () => selection,
+        select: (next: { provider: string; model: string }) => {
+          selection = next
+        },
+      },
+    } as unknown as Agent
+    const prompt = [createUserMessage({
+      content: [{ type: 'text', text: 'simple change' }],
+      source: { kind: 'user' },
+    })]
+    ctx.emit('agent/inbox/inserted', { agent, message: prompt[0]! } as never)
+    await ctx.waterfall(
+      'agent/pre-step',
+      { agent, messages: prompt, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: 'enter', messages: [] }),
+    )
+    // Observe the wire once so the failure is attributable.
+    await ctx.waterfall(
+      'agent/request',
+      { agent, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => ({ provider: 'fake', model: 'fake-fast', messages: [] }),
+    )
+    await ctx.waterfall(
+      'agent/request-error',
+      {
+        agent,
+        turn: 1,
+        step: 1,
+        provider: 'fake',
+        failure: { code: 'RATE_LIMIT', message: '429 rate limit' },
+        retryPolicy: undefined,
+        signal: new AbortController().signal,
+      } as never,
+      async () => undefined,
+    )
+    expect(selection).toEqual({ provider: 'fake', model: 'fake-alt' })
+    // The tool continuation fires the pre-set again.
+    ctx.emit('agent/inbox/inserted', {
+      agent,
+      message: createUserMessage({
+        content: [{ type: 'text', text: 'tool output' }],
+        source: { kind: 'runtime-context' } as never,
+      }),
+    } as never)
+    // Still on the healthy model: the pre-set honours the same cooldown.
+    expect(selection).toEqual({ provider: 'fake', model: 'fake-alt' })
+  })
+})
