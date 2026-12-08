@@ -14,6 +14,13 @@
 /** The two routing tiers */
 export type Tier = 'fast' | 'smart'
 
+/**
+ * Which model-selection contract the running harness offers (SPEC §2.2). Kept
+ * structural here so `types.ts` stays free of a runtime import from
+ * `carrier.ts` (which imports `tier.ts`, which imports this module).
+ */
+export type Carrier = 'request' | 'select'
+
 /** All tier labels */
 export const TIERS: readonly Tier[] = ['fast', 'smart'] as const
 
@@ -141,6 +148,15 @@ export interface RoutingConfig {
    * selection (like `enabled: false`); commands and telemetry still work.
    */
   mode: 'auto' | 'manual' | 'off'
+  /**
+   * The tier used for a step the Judge has not judged yet (SPEC §2.3).
+   *
+   * Only reachable on the `select` carrier, where a step's model is snapshotted
+   * before `agent/pre-step` runs. The first turn of a session therefore runs
+   * before any verdict exists; `smart` is the safe default because a router
+   * must never silently run unjudged work on the cheap tier.
+   */
+  initialTier: Tier
   /** LLM Judge timeout in ms */
   judgeTimeout: number
   /** Max output tokens for a single Judge call. */
@@ -430,6 +446,7 @@ export const DEFAULT_CONFIG: ShiftRouterConfig = {
   },
   routing: {
     mode: 'auto',
+    initialTier: 'smart',
     judgeTimeout: 5000,
     judgeMaxTokens: 4000,
     judgePromptCap: 6000,
@@ -564,6 +581,52 @@ export interface RouterState {
    * be half-released.
    */
   releaseTurn: boolean
+  /**
+   * Whether a Judge verdict has ever decided this session's tier. Until it has,
+   * the `select` carrier's pre-set uses `routing.initialTier` instead of
+   * `currentTier` (SPEC §2.3) — unjudged work must not be silently downgraded.
+   */
+  decided: boolean
+  /**
+   * The harness's model-selection contract, probed once from the agent's shape
+   * (SPEC §2.2). `null` until the first probe.
+   */
+  carrier: Carrier | null
+  /**
+   * The route this router last WROTE through `agent.model.select()`, or `null`.
+   *
+   * Only a `select` carrier writes the session selection, so only it needs this
+   * record: it is how a RELEASE (§2 step 2) tells its own write apart from a
+   * choice the user made, and how it hands the session back.
+   */
+  presetWritten: { provider: string; model: string; reasoningEffort?: string } | null
+  /**
+   * The tier the PRE-SET wrote for the step that is about to run, or `null`.
+   *
+   * On a `select` carrier this is the tier that actually serves the step, which
+   * is not necessarily `currentTier`: `currentTier` follows the Judge's verdict
+   * (§2.1) while the step's model was snapshotted earlier. SPEC §7.1 condition 4
+   * needs the former, so it is recorded rather than re-derived.
+   */
+  presetTier: Tier | null
+  /**
+   * The session's OWN selection, captured before the router first overwrote it.
+   *
+   * A release must put the turn back on this route — "as if the plugin were not
+   * installed" (§2 step 2) — and on a `select` carrier the router cannot recover
+   * it from `agent.model.current()` because it replaced it.
+   */
+  sessionRoute: { provider: string; model: string; reasoningEffort?: string } | null
+  /**
+   * Every Judge rung failed on the last turn, so the router released (§6.3).
+   *
+   * While true the pre-set writes NOTHING: a released turn runs on the session's
+   * own model, and re-writing it each insertion would both contradict that and
+   * churn two `model/selection` events per turn.
+   */
+  released: boolean
+  /** One warning per agent when `agent.model.select()` throws. */
+  selectFailureReported: boolean
   /** Result of the last orchestration acceptance audit (C1), or null. */
   lastAudit: OrchestrationAudit | null
   /**

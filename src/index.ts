@@ -58,6 +58,18 @@ import { Config, deepMergeConfig, migrateLegacyOrchestrationDefaults } from './c
 import type { ShiftRouterConfig, RouterState, Tier, ResolvedModel, JudgeResult } from './types.js'
 import { DEFAULT_CONFIG, TIERS } from './types.js'
 import { findBestModelForTier, tierLabel } from './tier.js'
+import {
+  canPreset,
+  detectCarrier,
+  modelSeam,
+  resolvePresetSelection,
+  routeInForce,
+  routeOf,
+  sameRoute,
+  type Carrier,
+  type PresetRoute,
+  type StepRouteOutcome,
+} from './carrier.js'
 import { formatRouteNotice, routeChanged, type RouteNoticeInput } from './notice.js'
 import {
   createRouterState,
@@ -272,6 +284,11 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // a config change may point tiers at providers/models that weren't
     // resolvable before (or vice versa), so drop the memoized results.
     modelCache.clear()
+    // The synchronous pre-set reads this memo, so refill it after every
+    // invalidation rather than waiting for a turn to warm it (SPEC §2.3). This
+    // one is deliberately not awaited — a config refresh has no insertion
+    // waiting on it, and `agent/created` covers the window it leaves open.
+    void warmAllTiers()
   }
   ctx.inject(['settings'], (sctx) => {
     settingsProvider = sctx.settings
@@ -438,6 +455,83 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     )
   }
 
+  // ── Model-selection carrier (SPEC §2.2, §2.3) ──────────────────────
+  /**
+   * Which contract this agent's harness offers, memoized per agent.
+   *
+   * The probe is cheap, but it runs inside `agent/inbox/inserted`, which fires
+   * on every insertion — including runtime-context injection and steering — so
+   * the answer is cached and dropped with the state when the agent goes away.
+   */
+  function carrierFor(agent: Agent): Carrier {
+    const state = ensureState(agent)
+    if (state.carrier === null) state.carrier = detectCarrier(agent)
+    return state.carrier
+  }
+
+  /**
+   * Warm both tier chains so the SYNCHRONOUS pre-set can read the availability
+   * memo (SPEC §2.3). `agent/inbox/inserted` cannot await, so the memo has to be
+   * warm before the insertion arrives.
+   *
+   * @returns a promise that settles when both chains are probed.
+   */
+  async function warmAllTiers(): Promise<void> {
+    await Promise.all([warmTier('fast'), warmTier('smart')]).catch(() => undefined)
+  }
+
+  /**
+   * Write the router's selection for the NEXT step, when the harness lets us
+   * (SPEC §2.3). Equal routes are skipped: `agent.model.select()` appends a
+   * durable `model/selection` event and the harness emits its own switch
+   * notice, so an unconditional write on every insertion would flood both.
+   *
+   * @param agent - the routable agent.
+   * @param state - its router state.
+   * @param route - the route to write; a model still in cooldown was already
+   *   filtered by the resolver.
+   * @param reason - what put this route on the wire, for verbose logs.
+   * @returns how this route stands relative to the step that will run — see
+   *   {@link StepRouteOutcome}. Callers that decide anything on the strength of
+   *   "this step runs on `route`" must accept `written` AND `already-current`;
+   *   treating only `written` as success is what let orchestration start on a
+   *   step whose model the pre-set had resolved but not needed to change
+   *   (ALIGNMENT §R18.16).
+   */
+  function selectStepRoute(
+    agent: Agent,
+    state: RouterState,
+    route: ResolvedModel,
+    reason: string,
+  ): StepRouteOutcome {
+    const model = modelSeam(agent)
+    if (model === undefined) return 'no-seam'
+    const target: PresetRoute = { provider: route.provider, model: route.modelId }
+    if (sameRoute(model.current(), target)) {
+      // The step already runs on this route. No write is needed, but the route
+      // IS in force — that is the fact callers need, and it is not the same as
+      // "the pre-set did nothing".
+      vlog(`select: ${route.provider}/${route.modelId} already in force (tier ${route.tier}, ${reason})`)
+      return 'already-current'
+    }
+    try {
+      model.select(target)
+    } catch (error: unknown) {
+      // `agent/inbox/inserted` is a fire-and-forget emit and the harness
+      // contains listener throws, but a swallowed throw here would mean the
+      // pre-set silently stopped working. Report it once per agent.
+      if (!state.selectFailureReported) {
+        state.selectFailureReported = true
+        ctx.logger.warn(
+          `[shift-router] agent.model.select() failed (${reason}); routing falls back to the session selection: ${String(error)}`,
+        )
+      }
+      return 'failed'
+    }
+    vlog(`select: ${route.provider}/${route.modelId} (tier ${route.tier}, ${reason})`)
+    return 'written'
+  }
+
   // ── Verbose logging helper ──────────────────────────────────────────
   function vlog(message: string): void {
     if (getConfig().ux.routerLogVerbose) ctx.logger.info(`[shift-router] ${message}`)
@@ -483,6 +577,92 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
       })(entry, prompt, signal)
     },
   }
+
+  // ── Warm the availability memo before the agent can be driven ───────
+  //
+  // The pre-set below runs in a SYNCHRONOUS emit and can only read the memoized
+  // availability map, so that map must already be warm when the first insertion
+  // arrives. Two things can empty it: a config refresh (which clears it) and a
+  // plugin load that happens after an agent already exists.
+  //
+  // `agent/created` is a SERIAL event, and the factory awaits it before
+  // releasing queued work — so warming here is the one placement that is both
+  // early enough and awaited. Warming only from `apply()` would leave the
+  // mid-session refresh window open, and the pre-set would silently resolve
+  // nothing (SPEC §2.3).
+  ctx.on('agent/created', async ({ agent }) => {
+    if (!isRoutableAgent(agent)) return
+    if (carrierFor(agent) !== 'select') return
+    const cfg = getConfig()
+    // `manual` still needs a warm memo: a `/route-force` issued later resolves
+    // through the same availability predicate (ALIGNMENT §R18.15).
+    if (!cfg.enabled || cfg.routing.mode === 'off') return
+    await warmAllTiers()
+  })
+
+  // ── Pre-set the next step's model (the `select` carrier, SPEC §2.3) ─
+  //
+  // On a `select` carrier the loop snapshots the step's provider/model BEFORE
+  // dispatching `agent/pre-step` (0.2.2 `agent-loop/src/agent.ts:294`), so the
+  // Judge — which runs in that waterfall — can only reach the NEXT step. The
+  // one public point that runs earlier is the synchronous `agent/inbox/inserted`
+  // emit: `agent.send()` splices (emitting) and only then wakes the driver, and
+  // the driver's first act is that snapshot.
+  //
+  // So: pre-set synchronously here, correct asynchronously in `agent/pre-step`.
+  // The write is idempotent (an equal route is skipped), because this event
+  // fires for EVERY insertion — runtime-context injection, steering, a tool's
+  // `additionalContexts` — not once per turn.
+  ctx.on('agent/inbox/inserted', ({ agent }) => {
+    if (carrierFor(agent) !== 'select') return
+    if (!isRoutableAgent(agent)) return
+    const cfg = getConfig()
+    if (!cfg.enabled || cfg.routing.mode === 'off') return
+    const state = ensureState(agent)
+    // `manual` means "no Judge, but explicit `/route-force` overrides apply"
+    // (README, SPEC §2.3). On the `request` carrier that override is applied in
+    // the `agent/request` waterfall; on this carrier the waterfall is forbidden
+    // from changing the route, so the override can only land here. Skipping the
+    // pre-set in `manual` therefore made `/route-force` answer "Forcing Fast"
+    // and change nothing at all (ALIGNMENT §R18.15).
+    if (cfg.routing.mode !== 'auto' && !state.manualOverride.active) return
+    // A released session runs on its OWN model (§2 step 2), so the pre-set must
+    // not keep overwriting what it just handed back.
+    if (!canPreset(state)) return
+    // Warming cannot be awaited here; the memo is refilled at load and on every
+    // config refresh, so a resolvable route is normally already cached.
+    const route = resolvePresetSelection(
+      state,
+      cfg,
+      modelAvailable,
+      cooldownPredicate(state.modelCooldowns, Date.now()),
+    )
+    if (route === null) return
+    // Remember the session's own choice BEFORE the first overwrite. A release
+    // has to put the turn back on it, and after this write `agent.model.current()`
+    // no longer holds it.
+    if (state.sessionRoute === null) {
+      const seam = modelSeam(agent)
+      const current = seam?.current()
+      if (current !== undefined) state.sessionRoute = { ...current }
+    }
+    const outcome = selectStepRoute(agent, state, route, 'pre-set')
+    if (!routeInForce(outcome)) return
+    // The tier that will SERVE the next step. Recorded separately from
+    // `currentTier` because that one follows the Judge's verdict, while this
+    // step's model was already snapshotted (SPEC §2.3, §7.1 condition 4).
+    //
+    // Recorded even when no write was needed: `already-current` means the step
+    // already runs on `route`, which is exactly the fact the orchestration gate
+    // must read. Recording only on `written` left `presetTier` null whenever the
+    // resolved route happened to equal the session's current selection — a
+    // common state, not an exotic one — and the gate then fell back to the
+    // Judge's verdict, which on this carrier describes the NEXT step. That is
+    // how a CTO prompt could start on a Fast step (ALIGNMENT §R18.16).
+    state.presetTier = route.tier
+    state.presetWritten = routeOf(route)
+    applyModelSwitch(route, state)
+  })
 
   // ── Turn start: classify + route + (maybe) orchestrate ──────────────
   ctx.on('agent/pre-step', async (
@@ -575,11 +755,42 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
         vlog(`decision: initial → ${m.provider}/${m.modelId}`)
       }
     }
+    // A verdict — decisive or held — is what makes `currentTier` authoritative
+    // for the pre-set instead of `routing.initialTier` (SPEC §2.3). A RELEASE is
+    // not a verdict, so it leaves the session on its own selection.
+    if (!result.released) {
+      state.decided = true
+      // A working Judge means the router owns selection again, so the pre-set
+      // resumes writing on the next insertion.
+      state.released = false
+    }
     recordLastDecision(state, judgeResult, result)
     // Consumed by `agent/request` for every step of this turn; the next turn's
     // pre-step overwrites it.
     state.releaseTurn = result.released
     if (result.released) {
+      // SPEC §2 step 2, on the `select` carrier. The pre-set already wrote this
+      // router's route BEFORE this waterfall learned there is no Judge, and
+      // `agent/request` cannot undo it either (it may not propose a route
+      // there). So the release is completed here: stop the pre-set from writing
+      // again, and hand the session back the route it had.
+      state.released = true
+      const sessionRoute = state.sessionRoute
+      if (carrierFor(agent) === 'select' && sessionRoute !== null) {
+        const seam = modelSeam(agent)
+        if (seam !== undefined && !sameRoute(seam.current(), sessionRoute)) {
+          try {
+            seam.select(sessionRoute)
+          } catch (error: unknown) {
+            if (!state.selectFailureReported) {
+              state.selectFailureReported = true
+              ctx.logger.warn(`[shift-router] restoring the session model failed: ${String(error)}`)
+            }
+          }
+        }
+      }
+      state.presetWritten = null
+      state.presetTier = null
       vlog(
         'decision: RELEASE — every judge rung failed, so this turn runs on the ' +
           'session\'s own model (no switch, no orchestration)',
@@ -604,6 +815,9 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // SPEC §13.1 — decide what the session is told. The router overrides the wire
     // model per request and never touches the session's selected model, so
     // without this message a stock profile cannot see the router act at all.
+    // Read once: the field decides both the correction below and whether the
+    // notice must say the verdict only reaches the next step (SPEC §13.1).
+    const selectCarrier = carrierFor(agent) === 'select'
     const notice: RouteNoticeInput = {
       action: result.action,
       fromTier: previous.tier,
@@ -620,6 +834,7 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
       ...(judgeResult.confidence !== undefined ? { confidence: judgeResult.confidence } : {}),
       ...(judgeResult.reason !== undefined ? { reason: judgeResult.reason } : {}),
       ...(judgeResult.orchestrate !== undefined ? { orchestrate: judgeResult.orchestrate } : {}),
+      carrier: selectCarrier ? 'select' : 'request',
     }
 
     // Task-level orchestration needs BOTH signals: the turn actually runs Smart
@@ -629,8 +844,21 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // the third precondition, because the Harness `subagent` tool returns before
     // the worker result exists (SPEC §7.1, §7.6).
     const delegateAvailable = ctx.tools.get(DELEGATE_TOOL) !== undefined
+    // SPEC §7.1 condition 4 promises the CTO prompt never lands on a non-Smart
+    // RUN. That gate was written against `decisionTier`, which is what the Judge
+    // decided — and on a `request` carrier that is also what runs, because the
+    // wire is replaced later in the same step. On a `select` carrier it is not:
+    // the step's model was snapshotted from the PRE-SET, so the Judge's `smart`
+    // verdict reaches only the next step. Gating on the verdict alone would
+    // start a CTO run on a Fast step, so the tier that actually serves this
+    // step must agree before the orchestrator prompt is switched on.
+    // Consumed, not carried forward: the pre-set records the tier that serves
+    // THIS step's request, and a turn whose pre-set wrote nothing must not
+    // inherit the previous turn's answer (SPEC §2.3, §7.1 condition 4).
+    const runTier = selectCarrier ? (state.presetTier ?? result.decisionTier) : result.decisionTier
+    state.presetTier = null
     const orchestrationDecision = {
-      decisionTier: result.decisionTier,
+      decisionTier: runTier,
       held: result.held,
       judgeTier: judgeResult.tier,
     }
@@ -647,6 +875,21 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
           (judgeResult.orchestrate !== undefined ? ` judgeOrchestrate=${judgeResult.orchestrate}` : '') +
           ' — orchestrator prompt active',
       )
+    }
+
+    // ── The `select` carrier: the Judge's verdict reaches the NEXT step ──
+    //
+    // This waterfall already ran AFTER the loop snapshotted this step's
+    // selection (SPEC §2.3), so writing it here can only steer step 2..n. That
+    // is the documented trade-off, not an oversight: a single-step turn runs on
+    // the tier the synchronous pre-set chose. A RELEASE writes nothing at all,
+    // because "no routing" means the session keeps its own model.
+    if (selectCarrier && !result.released) {
+      const next = await resolveBestModel(state.currentTier, state)
+      if (next !== null) {
+        selectStepRoute(agent, state, next, 'verdict')
+        applyModelSwitch(next, state)
+      }
     }
 
     const decision = await next()
@@ -690,7 +933,14 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     }
   })
 
-  // ── Per-step model override (the actual "model switch") ─────────────
+  // ── Per-step model override (the `request` carrier, SPEC §2.2) ──────
+  //
+  // On a `select` carrier this handler must NOT propose a provider/model
+  // change: the loop snapshotted the step's selection before `agent/pre-step`
+  // and rejects a later change with a hard error, which would fail the whole
+  // turn. There the wire already carries the router's choice — it was written
+  // through `agent.model.select()` before the snapshot — so this handler only
+  // records the facts `agent/request-error` attributes against.
   ctx.on('agent/request', async (
     { agent },
     next,
@@ -703,11 +953,21 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
 
     const incoming = await next()
 
-    // Record what actually goes on the wire — `agent/request-error` uses this
-    // to attribute a failure to the exact model that served the request.
-    const recordLastRequest = (wire: LlmCallConfig): void => {
+    const recordWire = (wire: LlmCallConfig): LlmCallConfig => {
       state.lastRequestProvider = wire.provider ?? null
       state.lastRequestModel = wire.model ?? null
+      return wire
+    }
+
+    if (carrierFor(agent) === 'select') {
+      // The manual override already reached the wire through the pre-set
+      // (SPEC §2.3), so re-applying it here would be a rejected no-op at best.
+      // A release passes through untouched, exactly as on the other carrier.
+      return recordWire(incoming)
+    }
+
+    const recordLastRequest = (wire: LlmCallConfig): void => {
+      recordWire(wire)
     }
 
     // Manual override: user forced a tier/model for this turn.
@@ -805,6 +1065,22 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
       // Tier exhausted — every model in cooldown. Keep current (the loop
       // closes the step with the failure); the next turn re-resolves.
       vlog(`⚠ ${provider}/${model} failed (${det.code}) — all ${failTier} models in cooldown, keeping current`)
+      return next()
+    }
+
+    if (carrierFor(agent) === 'select') {
+      // SPEC §8.5. The step's selection is frozen once preparation starts, so a
+      // retry would re-propose the same route and the loop's guard would fail
+      // the turn with a harness error instead of the model error the user needs
+      // to see. Record the cooldown (done above) and steer the NEXT step onto
+      // the healthy route instead; the current step closes with its real cause.
+      const moved = routeInForce(selectStepRoute(agent, state, fallback, 'failover'))
+      vlog(
+        `⚠ ${provider}/${model} failed (${det.code}) → cooldown; ` +
+          (moved
+            ? `next step moves to ${fallback.provider}/${fallback.modelId}`
+            : `next step keeps the session selection`),
+      )
       return next()
     }
 

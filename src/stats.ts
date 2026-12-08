@@ -221,6 +221,24 @@ export function formatUsd(value: number): string {
 }
 
 /** Format a router stats snapshot for display in `/router stats`. */
+/**
+ * One line naming the model-selection carrier in force (SPEC §2.2).
+ *
+ * On `select` hosts per-turn routing is structurally weaker — the step's model
+ * is snapshotted before the Judge reads the prompt, so a single-turn chat runs on
+ * a tier chosen in advance. Nothing else in a stock profile can tell the user
+ * that (the log ring has no exporter, §13), and a user who expects per-turn
+ * routing would otherwise read the behaviour as a bug.
+ *
+ * @param state - the router state; `carrier` is null until the first probe.
+ * @returns a one-line description, including the cost when it applies.
+ */
+function carrierLine(state: RouterState): string {
+  if (state.carrier === null) return 'not yet probed (no agent has been routed this session)'
+  if (state.carrier === 'request') return 'request (per-turn: the Judge decides this turn\'s model)'
+  return 'select (DSH 0.2.2+: the Judge decides the NEXT step, so a single-turn chat uses the tier chosen in advance)'
+}
+
 export function formatStats(
   state: RouterState,
   config: ShiftRouterConfig,
@@ -230,6 +248,7 @@ export function formatStats(
   const lines: string[] = []
 
   lines.push(`Tier: ${state.currentTier} / ${state.currentProvider ?? '?'}/${state.currentModelId ?? '?'}`)
+  lines.push(`Carrier: ${carrierLine(state)}`)
   lines.push(`Judge: 🧭 ${judgeModelDisplay(config)}`)
   lines.push(`Window: ${s.windowSize} entries (confidence: high=${s.confidence.high} mid=${s.confidence.mid} low=${s.confidence.low} none=${s.confidence.none})`)
   lines.push(`Transitions: ↑upgrade=${s.upgradeCount} ↓downgrade=${s.downgradeCount}`)

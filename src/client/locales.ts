@@ -53,6 +53,7 @@ export type ShiftRouterCardKey =
   | 'f.fastModels'
   | 'f.smartModels'
   | 'f.routingMode'
+  | 'f.initialTier'
   | 'f.judgeTimeout'
   | 'f.judgeMaxTokens'
   | 'f.judgePromptCap'
@@ -89,6 +90,7 @@ export type ShiftRouterCardKey =
   | 'h.fastModels'
   | 'h.smartModels'
   | 'h.routingMode'
+  | 'h.initialTier'
   | 'h.judgeTimeout'
   | 'h.judgeMaxTokens'
   | 'h.judgePromptCap'
@@ -97,6 +99,8 @@ export type ShiftRouterCardKey =
   | 'h.judgeBaseUrl'
   | 'h.judgeModel'
   | 'h.judgeApiKeyRef'
+  | 'o.initialTier.fast'
+  | 'o.initialTier.smart'
   | 'o.routingMode.auto'
   | 'o.routingMode.manual'
   | 'o.routingMode.off'
@@ -212,6 +216,7 @@ export const en: ShiftRouterCardDict = {
   'f.fastModels': 'Fast tier models',
   'f.smartModels': 'Smart tier models',
   'f.routingMode': 'Routing mode',
+  'f.initialTier': 'First turn tier',
   'f.judgeTimeout': 'Judge time limit',
   'f.judgeMaxTokens': 'Judge answer limit',
   'f.judgePromptCap': 'Judge reading limit',
@@ -248,6 +253,7 @@ export const en: ShiftRouterCardDict = {
   'h.fastModels': 'The models used for routine work, tried in order: the first one that answers wins, the rest are backups. Pick from the models this DSH is configured with, or choose Custom… to type an id.',
   'h.smartModels': 'The models used for complex work, tried in order: the first one that answers wins, the rest are backups. Pick from the models this DSH is configured with, or choose Custom… to type an id.',
   'h.routingMode': 'auto — the router judges every turn (recommended). manual — only your /route-force overrides apply. off — the router watches but never switches.',
+  'h.initialTier': 'Which models the very first turn of a session uses, before any judgment exists. On DSH 0.2.2+ a turn’s model is fixed before the router can read the prompt, so this is the one turn it cannot judge. Smart is the safe default; Fast saves money on sessions you know are routine.',
   'h.judgeTimeout': 'How long one judgment attempt may take. A timed-out attempt moves on to the next judge source; if every source fails, the turn runs on your own selected model instead. A decision endpoint is always given at least 15 seconds.',
   'h.judgeMaxTokens': 'How long the judgment call’s answer may be. The default is plenty; raise it only if judgments keep getting cut off.',
   'h.judgePromptCap': 'How much of the recent conversation the judgment call may read. Anything longer is shortened to fit.',
@@ -256,6 +262,8 @@ export const en: ShiftRouterCardDict = {
   'h.judgeBaseUrl': 'The decision service’s address. The router appends /v1/systemone. Leave empty to judge with a model instead.',
   'h.judgeModel': 'Which decision model to ask. An alias is fine: the answer reports which build actually replied, and a change is logged.',
   'h.judgeApiKeyRef': 'The NAME of the credential holding this endpoint’s key — never the key itself. It is read from the harness’s credential store before every judgment, so rotating the key takes effect immediately.',
+  'o.initialTier.fast': 'Fast — cheaper',
+  'o.initialTier.smart': 'Smart — safer',
   'o.routingMode.auto': 'Automatic',
   'o.routingMode.manual': 'Only my own overrides',
   'o.routingMode.off': 'Off',
@@ -370,6 +378,7 @@ export const zh: ShiftRouterCardDict = {
   'f.fastModels': 'Fast 层模型',
   'f.smartModels': 'Smart 层模型',
   'f.routingMode': '路由模式',
+  'f.initialTier': '首轮模型档位',
   'f.judgeTimeout': '裁判判定时限',
   'f.judgeMaxTokens': '裁判回答长度上限',
   'f.judgePromptCap': '裁判可读内容上限',
@@ -406,6 +415,7 @@ export const zh: ShiftRouterCardDict = {
   'h.fastModels': '日常事务使用的模型，按顺序尝试：谁先可用就用谁，后面的作为备份。可从本 DSH 已配置的模型中挑选，也可选「自定义」手填 id。',
   'h.smartModels': '复杂任务使用的模型，按顺序尝试：谁先可用就用谁，后面的作为备份。可从本 DSH 已配置的模型中挑选，也可选「自定义」手填 id。',
   'h.routingMode': 'auto——每轮由路由器判定（推荐）；manual——只应用你用 /route-force 指定的模型；off——只观察、不切换。',
+  'h.initialTier': '会话第一轮在还没有判定结果时用哪一档模型。DSH 0.2.2+ 上，一轮的模型在路由器读到提示词之前就定下来了，所以只有这一轮它判不了。默认 Smart 更安全；如果确定是简单会话，改成 Fast 可以省钱。',
   'h.judgeTimeout': '单次判定尝试的时限。超时的那次会继续尝试下一个裁判来源；如果所有来源都失败，本轮改用你自己选定的模型。决策端点至少会拿到 15 秒。',
   'h.judgeMaxTokens': '判定结果的最大长度。默认值通常足够；只有判定经常被截断时才需要调大。',
   'h.judgePromptCap': '判定可以读取多少近期对话内容，超出部分会被压缩。',
@@ -414,6 +424,8 @@ export const zh: ShiftRouterCardDict = {
   'h.judgeBaseUrl': '决策服务的地址，路由器会自动拼接 /v1/systemone。留空则改用模型判定。',
   'h.judgeModel': '请求哪个决策模型。可以用别名：返回结果会报告实际应答的版本，发生变化时会记日志。',
   'h.judgeApiKeyRef': '保存该端点密钥的凭据名称，绝不是密钥本身。每次判定前都从 harness 凭据存储读取，因此轮换密钥立即生效。',
+  'o.initialTier.fast': 'Fast——省钱',
+  'o.initialTier.smart': 'Smart——更稳',
   'o.routingMode.auto': '自动',
   'o.routingMode.manual': '仅手动覆盖',
   'o.routingMode.off': '关闭',

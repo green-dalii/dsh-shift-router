@@ -1385,6 +1385,318 @@ CLI 退出码 1、无输出。原因在 `packages/core/agent-loop/src/agent.ts:2
 - 只对比了 `dsh-agent-loop` 的关键行，没有逐包对比 rc.2 与 rc.3。
 - 上游是否把 0.2.2 的冻结视为永久设计，未获确认；需要 issue 追踪。
 
+## R18：DSH 0.2.2 的第二个载体 —— 同步预置 + 异步纠正（2026-12-07）
+
+**触发。** 桌面版升到 `0.2.2-rc.5` 后插件被拒：
+
+```
+dsh-shift-router@0.8.0 与 DSH 0.2.2-rc.5 不兼容（要求 engines.dsh >=0.2.0-rc.2 <0.2.2-alpha.2）
+```
+
+R17 的结论是"0.2.2 没有载体，钉死上限"。用户要求按 R17 未尝试的第二条路重开：
+用 `agent.model.select()` 在快照之前写入选择。本轮核实了那条路确实存在。
+
+### R18.1 结论：预置点在 `agent/inbox/inserted`，不在 `agent/pre-step`
+
+`0.2.2` 的 agent-loop 里，顺序是：
+
+| 步骤 | 位置 | 同步性 |
+|---|---|---|
+| `send()` → `inbox.splice()` → emit `agent/inbox/inserted` | `agent-loop/src/inbox.ts:223-229` | 同步 |
+| `send()` → `wakeDriver()` | `agent-loop/src/agent.ts:171-176` | 同步，晚于上一条 |
+| turn 启动 → `preStep` → `this.model.current()` 快照 | `agent-loop/src/agent.ts:294` | 早于 pre-step |
+| `agent/pre-step` waterfall | `agent-loop/src/agent.ts:302` | **晚于快照** |
+
+所以 `agent/pre-step` 里 `select()` 只影响下一步；`agent/inbox/inserted` 里 `select()` 影响本步。
+这是本轮唯一的新事实，也是 R17 判"无载体"时没测到的点。
+
+### R18.2 双协议设计
+
+不靠版本号分流，靠探测 `typeof agent.model?.select === 'function'`：
+
+| 载体 | DSH 代 | 变更机制 |
+|---|---|---|
+| `request` | `0.2.0-rc.2` … `0.2.1-rc.x` | `agent/request` 覆写 wire config（原行为，未改） |
+| `select` | `0.2.2-alpha.2`+ | `inbox/inserted` 同步预置 + `pre-step` 用 `select()` 纠正下一步 |
+
+同一份产物同时支持两代；`engines.dsh` 抬到 `>=0.2.0-rc.2 <0.2.3-0`。
+
+### R18.3 已实测的能力边界
+
+| 假设 | 结论 | 依据 |
+|---|---|---|
+| `inserted` 早于快照 | ✅ | `inbox.ts:223-229` 在 `agent.ts:294` 之前；`send()` 里 `splice` 在 `wakeDriver` 之前 |
+| `inserted` 是同步 emit | ✅ | `dispatch.ts` 的 `emit` 为 fire-and-forget，监听器抛错只记日志 |
+| 重复 `select()` 同一 selection 是 no-op | ✅ | `agent/src/model-selection.ts` 的 `AgentModel.select` 有 `sameModelSelection` 早退 |
+| 0.2.2 有 turn 前的异步钩子 | ❌ | `agent.ts:289` 之前只有 `claim` 与 `wakeDriver` |
+
+### R18.4 明确的语义降级（必须写进文档）
+
+`select` 载体上，"异步 Judge 决定本步模型"不成立：
+
+- 单步轮 = 会话级选择。Judge 的判定只作用于下一步。
+- 多步工具轮：第 1 步用预置 tier，第 2..n 步用 Judge 的判定。
+- `/route-force` 仍精确（走预置路径，能命中第 1 步）。
+- 新增 `routing.initialTier`（默认 `smart`；最初提交时写作 `fast`，同节末尾记录了
+  改成 `smart` 的原因），作为"尚未有判定"时的起始 tier。
+
+不采用 reject + 重入队：R17.3 已实测 `wakeDriver()` 对运行中的 driver 丢弃唤醒，
+重入队的消息无人领取。该路径依赖未公开的唤醒语义，不重试。
+
+### R18.5 验收结果（2026-12-08）
+
+同一份产物，两个宿主代，e2e 全绿，且**模型不同**——这正是载体差异的证据：
+
+| 宿主 | 载体 | 单轮对话实际模型 | 说明 |
+|---|---|---|---|
+| `0.2.1-rc.5` | `request` | `fake/fake-smart` | Judge 判定升级在本轮生效 |
+| `0.2.2-rc.5` | `select` | `fake/fake-fast` | 预置先写，Judge 只作用于下一步 |
+
+e2e overlay 把 `routing.initialTier` 钉成 `fast`。若用默认 `smart`，两代都会打印
+`fake-smart`，预置坏掉与 Judge 正常工作就无法区分。
+
+首次在 `0.2.2-rc.5` 上跑 e2e 时三条路由断言全挂，输出 `fake/fake-fast`。那不是缺陷，
+是 §2.3 的语义在起作用；因此修的是断言而不是实现。随后补了 `routing.initialTier`：
+默认 `fast` 会让未经判定的首轮静默降级，改成 `smart`。
+
+### R18.6 冷缓存竞态与修法（2026-12-08）
+
+初版只从 `apply()` 与 config refresh 预热可用性表，而 `agent/inbox/inserted` 是同步 emit，
+读不到未完成的预热。config refresh 会清空该表且不等待重填，因此"刷新后立刻创建的 agent"
+可能在首次插入时解析不出任何模型，该轮静默退回会话选择——正是载体要防止的漂移。
+
+修法：在 `agent/created` 里 `await warmAllTiers()`。该事件是 **serial**，上游明确
+"awaits serial `agent/created` listeners before releasing queued work"，所以它是唯一
+既够早又被 await 的时机。
+
+这条修法由一个可证伪的测试钉住：用可控的 deferred 让 `resolveModelInfo` 挂起，断言
+`ctx.serial('agent/created')` 在挂起期间**不 resolve**。把 `await` 改成 `void` 会让两条
+用例变红（已实测），因此它验证的是 await 语义，而不是"缓存碰巧是热的"。
+
+### R18.7 文档与实现的偏差（本轮自查发现）
+
+初版提交里有两处**声明先于实现**的问题，本轮修掉：
+
+1. **CHANGELOG 与 SPEC §13.1 都写了"通知会说明判定只作用于下一步"，但 `notice.ts` 根本没有
+   carrier 感知。** 补了 `RouteNoticeInput.carrier`，`select` 载体上的切换在正文与 summary
+   里都标注 `(next step)`。该字段可选、默认按 `request` 处理，所以既有调用点语义不变。
+2. **SPEC §2.3 声称"`/route-force` 仍然精确，够到第 1 步"，但没有任何测试。** 补了三条：
+   强制档位、强制 provider/model、以及清除后恢复。它们驱动的是从 `ctx.commands.register`
+   捕获的**真实命令处理器**，不是手搭的状态。
+
+教训：规范里每条"仍然可用"的声明都要有对应用例，否则它就是一句祝愿。
+
+### R18.8 release 在 select 载体上原本不成立（本轮自查发现）
+
+SPEC §2 第 2 条要求 release 之后"这一轮跑在会话自己的模型上，如同插件没装"。这个承诺在
+`request` 载体上天然成立——不改 wire 就行。`select` 载体上不成立：
+
+预置发生在 `agent/inbox/inserted`，**早于** `agent/pre-step` 得知所有 Judge 梯级都失败。
+等这一轮被 release 时，会话选择已经被预置改写成路由器的档位；而 `agent/request` 在该载体上
+不允许改 route（§2.2 规则 3），所以没人把它改回去。结果是这一轮带着"无证据的档位"运行，
+正是 release 要避免的那件事。
+
+修法三件：
+
+1. 预置首次覆盖前，记下会话自己的 route（`state.sessionRoute`）；
+2. release 时把该 route 写回，并置 `state.released`，让预置停止再写；
+3. Judge 恢复后（`!result.released`）清除 `released`，预置恢复。
+
+第 2 条同时解决了"每个插入点都写一次"的隐患：release 期间会话处于稳定性状态，不该每插一条
+消息就 churn 两个 `model/selection` 事件。
+
+顺带修正一处我自己的测试前提错误：从 `initialTier: smart` 起步时，单个 fast 判定会被
+`downgradeMemory` 门槛拦住，因此那一轮**应当**留在 Smart。起初我把这条写成"应当降级"，
+是测试错、实现对。
+
+### R18.9 编排门槛在 select 载体上读到错误的档位（本轮自查发现）
+
+SPEC §7.1 条件 4 明写"没有任何配置开关能把编排提示词放到非 Smart 的运行上"。该门槛读
+`decisionTier`——**在 `request` 载体上它与实际运行的档位是同一个事实**，因为 wire 在同一步内
+稍后才被替换。
+
+`select` 载体上不是：本步的模型在预置时就被快照了，`decisionTier` 只描述下一步。于是停在 Fast
+的会话可能进入编排，而 CTO 提示词落在便宜模型上——正是条件 4 承诺不可能发生的事。
+
+修法：门槛额外要求"预置实际写入的档位"是 `smart`。该值必须在写入时记录，不能用
+`presetTier(state, cfg)` 现算——那个函数返回 `currentTier`，而预置的 `applyModelSwitch` 已经把它
+改成了预置档位，等于用问题回答自己。
+
+随后又发现该记录是跨轮次陈旧的：预置在"无可解析模型""已 release""route 未变"三种情况下都不写，
+此时上一轮的档位还在，门槛会读到陈旧答案。改为**读后消费**（读到即清空），并对 release 路径单独清零。
+
+这两处都是先有测试、后有实现，且第一条的实现尝试在第二次错误后才正确——记录在此以免重犯。
+
+### R18.10 本轮补测的三条声明（2026-12-08）
+
+§R18.9 留下的规律——"凡是让决策档位与运行档位在两个载体上碰巧相等的代码，在 `select` 上都是错的"
+——本轮据此逐项核对。结果是**三条规范声明此前只有文字、没有用例**，补上后两条确认正确、一条被证伪。
+
+| 声明 | 结果 |
+|---|---|
+| 预置写入能到达 wire（§2.3） | ✅ 真实路径成立：`prepareRequest` 用 `{ ...controls, ...selection }` 播种 `agent/request`，预置值就是 `incoming` |
+| `/router status` 报告决策而非预置（§2.1） | ✅ 成立。预置调用 `applyModelSwitch` 会改 `currentTier`，但 `processRoute` 的判定与降级记忆在两个载体上实测一致 |
+| failover 在 `select` 上让步边界（§8.5） | ✅ 成立：返回 `undefined` 而非 `retry`，并把下一步切到同档健康模型；`request` 载体仍返回 `retry` |
+
+被证伪的是我自己的两次推断，不是实现：
+
+1. 我先怀疑"预置改写 `currentTier` 会污染降级记忆"。用 `initialTier` 的两种取值各跑三轮
+   `smart→fast→fast`，两个载体的档位迁移完全相同，**不成立**。
+2. 我用一个模拟 `agent/request` 直接返回 `session-default` 的探针，得出"选择没到 wire"的结论。
+   该探针模拟了一条宿主不存在的路径——真实 loop 会用快照播种。**探针错，实现对**。
+
+教训与 §R18.7 相同：证伪一个推断之前，先确认探针本身走的是宿主的真实路径。
+
+### R18.11 双向通道的核心承诺补测（2026-12-08）
+
+§2.3 接受载体降级的**唯一理由**是"多步工具轮的第 2..n 步仍按判定路由"。这句此前没有用例——
+如果判定到不了第 2 步，`select` 宿主上每一轮都退化成会话级路由，双通道设计就毫无价值。
+
+补了两条，驱动真实的时序（预置 → 第 1 步 pre-step → 工具续步插入 → 第 2 步 pre-step）：
+
+| 场景 | 结果 |
+|---|---|
+| 预置 fast + 判定 smart | 第 1 步跑 fast（快照在前），第 2 步跑 smart ✅ |
+| 预置 fast + 判定 fast | 两步都跑 fast ✅ |
+
+另补一条交互用例：failover 把下一步切到健康模型后，工具续步触发的预置**不会**把它覆盖回刚失败的
+模型——因为预置与 failover 读的是同一张冷却表。这是双通道最容易互相打脸的地方。
+
+### R18.12 载体对用户不可见（本轮自查发现）
+
+`select` 载体上按轮路由结构性变弱，这是记录在案的取舍。但**用户无从得知**：所有插件日志都进
+`ctx.logger` 的环形缓冲，而发布版 DSH 组合不注册任何 exporter（SPEC §13），`/router status`
+此前也完全不提载体。
+
+后果是：期待按轮路由的用户会把降级读成"插件坏了"，而诊断里找不到任何反驳的证据。
+
+修法：`formatStats` 增加一行 `Carrier:`。
+
+| 状态 | 输出 |
+|---|---|
+| 未探测 | `not yet probed (no agent has been routed this session)` |
+| `request` | `request (per-turn: the Judge decides this turn's model)` |
+| `select` | `select (DSH 0.2.2+: the Judge decides the NEXT step, so a single-turn chat uses the tier chosen in advance)` |
+
+未探测时**不猜**：在探测之前声称任一契约，等于在诊断里写猜测。
+
+两条用例走真实的 `/router status` handler，而不是只测格式化函数——一个存在于格式化器里但被渲染
+层丢掉的字符串，和不存在没有区别。
+
+### R18.13 残余风险
+
+- `agent.inbox` / `agent.model` 均为公开类型面（`dsh-agent` 的 `runtime-types.ts`），
+  但上游无兼容性承诺。探测失败时降级为"不路由 + 一条日志"，不抛错。
+- `inserted` 在每个插入点都触发（含运行时上下文注入、steering、工具
+  `additionalContexts`），因此预置必须做等值判断，否则会刷出大量 `model/selection`
+  与切换通知。已由 `tests/carrier.test.ts` 的幂等用例钉住。
+- `select` 载体上 failover 无法在同一 step 内重试（选择已冻结），只能标记 cooldown
+  并把选择指向下一个健康模型。用户可见后果：失败的那一步不会被救回。
+- 未在 `0.2.0-rc.2` / `0.2.1-rc.1` 上重跑 e2e；`request` 分支代码未改动，风险低。
+
+### R18.14 `delegate` 在 0.2.2 上必然崩溃（已修）
+
+发布前对抗性审查用**宿主的真实函数**复现：`buildDelegateSpec` 把顶层 `prompt` 发成字符串，
+而 `0.2.2-rc.5` 的契约是 `ContentBlock[]`（`dsh-subagent/src/types.ts:156`）。`delivery: 'caller'`
+时宿主把它原样交给 `contentHasImage()`，后者执行 `content.some(...)`：
+
+```
+TypeError: content.some is not a function
+```
+
+（`dsh-subagent/lib/index.js:1557` 取 `spec.prompt`，`dsh-llm/lib/index.js:642` 消费。）
+
+后果：编排一进 delegate 就崩，0.2.2+ 上编排不可用。为什么测试没抓到：`tests/delegate.test.ts`
+的 10 个用例全部用 mock 的 `startActivation`，只校验插件自己构造的 spec，从不把它交给宿主。
+这正是 R17.3 记过的"探针走的不是宿主真实路径"。
+
+修法：两代 `prompt` 都发 `ContentBlock[]`，且是**同一个数组**。测试改为调用宿主真实的
+`contentHasImage`（`@deepseek-ai/dsh-llm` 导出），并加一条反向用例——字符串形状必须仍然抛错，
+否则回归测试本身失去意义。
+
+### R18.15 `/route-force` 在 `manual` 模式的 `select` 载体上静默失效（已修）
+
+`agent/inbox/inserted` 的预置要求 `routing.mode === 'auto'`，而 `select` 载体上
+`agent/request` 不回写路由。两者相乘的结果：`manual` 模式下 `/route-force` 回
+"Forcing Fast"，但模型不动，且无日志。
+
+实测矩阵（修复前）：
+
+| mode | 载体 | 结果 |
+|---|---|---|
+| `auto` | select | 生效 |
+| `manual` | select | **失效** |
+| `off` | select | 失效 |
+| `manual` | request | 生效 |
+
+`off` 在两个载体上都失效，两边一致，属于"完全被动"的定义，不是缺陷。`manual` 是不对称的那个：
+README 明写"only explicit `/route-force` overrides apply"。
+
+修法：预置的门改成 `mode !== 'off' && (mode === 'auto' || manualOverride.active)`。
+`agent/created` 的预热同样放宽到 `mode !== 'off'`，否则 `manual` 下 `listModels` 缓存是冷的，
+`/route-force` 解析不出可用模型。新增 4 条用例钉住三个模式。
+
+### R18.16 编排仍可能落在 Fast 步（已修）
+
+`presetTier` 只在 `selectStepRoute()` **真的写入**时记录。而 `selectStepRoute()` 在
+"目标路由 == 当前选择"时直接 `return false`——那是一个常见状态（会话本来就停在预置要选的
+那个模型上），不是边角情况。此时 `presetTier` 为 null，编排门禁退回读 Judge 的
+`decisionTier`，而那个值在 `select` 载体上只描述**下一步**。结果：CTO 提示词落到 Fast 步，
+违反 SPEC §7.1 条件 4。
+
+实测（修复前，用仓库自己的 harness）：`step2 snapshot = fake/fake-fast` 且 `step2 CTO = true`。
+
+更要注意的是：`tests/plugin-load.test.ts` 原来那条用例把这个行为**写成了期望**
+（`expect(afterTurn2).toContain('CTO')`），等于把缺陷钉成了契约。
+
+修法：`selectStepRoute()` 返回四态 `StepRouteOutcome`
+（`written` / `already-current` / `failed` / `no-seam`），新增纯函数 `routeInForce()`
+把前两者判为"路由已生效"。预置据此记录 `presetTier`——包括 `already-current` 的情况。
+原用例按真实语义重写：turn 2 仍跑 Fast 且 CTO 必须关闭，turn 3 预置真正写入 Smart 后才允许编排，
+这样同时覆盖"不跨轮泄漏"。
+
+### R18.17 四个测试盲区（已补）
+
+变异测试（逐条改代码、跑全量、还原）发现 4 个变异**零失败**，且都落在 v0.9.0 的核心支柱上：
+
+| 变异 | 修复前失败数 | 修复后 |
+|---|---|---|
+| 删 `canPreset` 早退 | 0 | 1 |
+| 删 `released` latch | 0 | 1（`expected 4 to be 3`） |
+| `agent/request` 注入 `sessionRoute` | 0 | 1（`expected mine to be fake`） |
+| `request-error` 改重试 | 0 | 1（`expected {kind:'retry'} to be {kind:'inner-default'}`） |
+
+根因是三类弱断言，已逐条加强：
+
+1. **只断言最终值，不断言写入次数。** 释放回退会把会话路由写回去，掩盖"又预置了一次"。
+   改为在第二次插入前后比较 `writes.length`。
+2. **会话没有初始选择。** `sessionRoute` 永远是 null，注入逻辑等于没被验证。改为给会话一个
+   真实初始选择，让预置先记录再覆盖，然后断言 wire 原样返回且**不是**被记住的那个路由。
+3. **`next()` 桩返回 `undefined`。** 无法区分"透传"与"吞掉"。改为哨兵值
+   `{ kind: 'inner-default' }`，断言 `toBe(DOWNSTREAM)`。
+
+另外给两个纯函数 `canPreset` / `routeInForce` 补了直接用例——它们此前只被间接覆盖，
+删掉后全suite 仍然全绿。
+
+### R18.18 `llm-retry` 在 waterfall 外层先接手（宿主行为，已写入文档）
+
+标准 profile 的 `dsh-base` 先挂 `llm-retry`，`shift-router` 后挂。Cordis waterfall 最外层先跑，
+而 `llm-retry` 在预算内直接返回 `{ kind: 'retry' }` 且不调 `next()`。实测：
+
+```
+attempt 1..5 routerRan = false  action = {"kind":"retry"}
+attempt 6      routerRan = true  action = undefined
+```
+
+默认策略覆盖 `RATE_LIMIT`/`SERVER`/`TIMEOUT`/`TRANSPORT`/`EMPTY_RESPONSE`，`maxRetries: 5`。
+
+结论：插件的冷却与换路在**重试预算耗尽之后**才执行，不是替代重试。两者顺序正确，但读者不能
+预期"第一个 429 就记冷却"。这不是插件缺陷，已写入 SPEC §8.5 的 normative 段落。
+
+同时修正 §8.5 原来的错误理由：返回 `{ kind: 'retry' }` 并不会让 loop 的 guard 报错——`prepareRequest`
+用同一个 `decision.selection` 播种（`{ ...controls, ...selection }`），重提的路由与冻结值相等，
+guard 沉默。真实理由是"重试只能重打同一个失败模型"。
+
 ## 明确不对齐（附理由）
 
 规范清单只有一处：**SPEC §16**（每条附理由，含上游开发流程约束这类非产品行为）。本审计不再

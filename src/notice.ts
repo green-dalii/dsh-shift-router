@@ -26,7 +26,7 @@
  */
 
 import { boundContextSummary } from '@deepseek-ai/dsh-llm'
-import type { RouteAction, Tier } from './types.js'
+import type { Carrier, RouteAction, Tier } from './types.js'
 
 /** Everything the notice reports, as the decision path knows it. */
 export interface RouteNoticeInput {
@@ -62,6 +62,15 @@ export interface RouteNoticeInput {
   released?: boolean
   /** The Judge asked for task-level orchestration (only `true` is news). */
   orchestrate?: boolean
+  /**
+   * The model-selection contract this decision was applied through (SPEC §2.2).
+   *
+   * On a `select` carrier the step's model was snapshotted before this decision
+   * existed, so the chosen route governs the NEXT step. Omitting the field means
+   * `request`, where the verdict served the running step — every pre-existing
+   * call site predates it and must keep its meaning.
+   */
+  carrier?: Carrier
   /** Wall time the classification + decision took. */
   elapsedMs: number
 }
@@ -153,8 +162,12 @@ export function formatRouteNotice(input: RouteNoticeInput, labels: TierLabels): 
   } else {
     const fromLabel = labels[input.fromTier]
     const tiers = input.fromTier === input.toTier ? fromLabel : `${fromLabel} → ${toLabel}`
-    body = `${tiers} · ${fromModel} → ${toModel} · ${input.action} · ${report} · ${elapsed}`
-    summary = `shift-router · ${tiers} · ${fromModel} → ${toModel}`
+    // SPEC §13.1: a move the running step did NOT take must say so. On a
+    // `select` carrier the step's model was already snapshotted, so this route
+    // is what the next step gets.
+    const deferred = input.carrier === 'select' ? ' (next step)' : ''
+    body = `${tiers} · ${fromModel} → ${toModel} · ${input.action}${deferred} · ${report} · ${elapsed}`
+    summary = `shift-router · ${tiers} · ${fromModel} → ${toModel}${deferred}`
   }
 
   return { text: `[shift-router] ${body}`, summary: boundContextSummary(summary) }

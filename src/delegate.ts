@@ -17,6 +17,8 @@
  * - `0.2.1-rc.2` reads `request.prompt` / `request.parent` / `request.agentOptions`;
  * - `0.2.1-rc.5` reads the top-level `prompt` / `parent` / `agentOptions`.
  * One spec carries both; each generation ignores the fields it does not know.
+ * The prompt content itself is identical in both — see {@link buildDelegateSpec}
+ * for why the top-level value must be `ContentBlock[]` and not a string.
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -63,8 +65,18 @@ export const DELEGATE_PARAMETERS = {
 /**
  * Build the dual-shape activation spec.
  *
- * `prompt` is sent as a plain string for rc.5 and as one text block for rc.2,
- * because the older request field is `ContentBlock[]`.
+ * `prompt` is `ContentBlock[]` in BOTH shapes, and it is the SAME array. That is
+ * load-bearing, not cosmetic: the top-level field is not merely ignored by older
+ * generations, it is CONSUMED by newer ones. `0.2.2-rc.5` types the top-level
+ * `prompt` as `ContentBlock[]` and, for `delivery: 'caller'`, hands it straight
+ * to `contentHasImage()` — which calls `content.some(...)`. A string there
+ * throws `TypeError: content.some is not a function` inside the subagent
+ * manager, so every `delegate` call died before the worker started
+ * (ALIGNMENT §R18.14).
+ *
+ * Sending one array for both fields removes the divergence entirely: there is a
+ * single value to get right, and the older generation reads the identical shape
+ * from `request.prompt`.
  */
 export function buildDelegateSpec(input: {
   parent: Agent
@@ -73,16 +85,17 @@ export function buildDelegateSpec(input: {
   agentOptions?: DelegateAgentOptions
 }): DelegateActivationSpec {
   const { parent, prompt, signal, agentOptions } = input
+  const content: ContentBlock[] = [{ type: 'text', text: prompt }]
   return {
     provider: 'spawn',
     label: DELEGATE_LABEL,
     delivery: 'caller',
     signal,
-    prompt,
+    prompt: content,
     parent,
     ...(agentOptions !== undefined ? { agentOptions } : {}),
     request: {
-      prompt: [{ type: 'text', text: prompt }],
+      prompt: content,
       parent,
       ...(agentOptions !== undefined ? { agentOptions } : {}),
     },

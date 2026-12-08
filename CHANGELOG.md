@@ -7,6 +7,110 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-08
+
+Baseline: **the DSH ceiling moves from `<0.2.2-alpha.2` to `<0.2.3-0`**. The
+0.2.2 generation is now supported through a second model-selection carrier
+instead of being fenced off (ALIGNMENT §R18, SPEC §2.2/§2.3). No configuration
+migration is required.
+
+### Added
+
+- **Dual model-selection carrier.** The plugin probes `typeof agent.model.select`
+  instead of reading a version string, and switches through whichever contract
+  the host offers: the `agent/request` wire replacement on 0.2.0/0.2.1, or a
+  synchronous pre-set on `agent/inbox/inserted` plus `agent.model.select()`
+  correction on 0.2.2+. Desktop builds on `0.2.2-rc.2` … `0.2.2-rc.5` load and
+  route again.
+- **`routing.initialTier`** (`fast` | `smart`, default `smart`). On a `select`
+  carrier a session's first turn runs before any verdict exists; this decides
+  which tier it uses. `smart` keeps unjudged work off the cheap tier.
+- **`/router status` reports the carrier in force.** On a `select` host per-turn
+  routing is structurally weaker, and nothing else in a stock profile can say so
+  (the log ring has no exporter). The status line names the contract and, for
+  `select`, states that the Judge decides the next step.
+- `tests/carrier.test.ts` (22 cases): total probing (hostile, absent and partial
+  seams), route equality including the omitted effort, and pre-set resolution
+  with cooldowns and `/route-force`.
+- `tests/plugin-load.test.ts`: wiring cases for the `select` carrier —
+  the synchronous pre-set lands, a repeated insertion writes once (the idempotence
+  the design relies on), a worker session is untouched, `agent/request` stops
+  proposing a route change, and the verdict reaches the next step.
+
+### Changed
+
+- **`agent/request` no longer proposes a provider/model change on a `select`
+  carrier.** It only records the wire facts. Proposing one is a hard error
+  upstream and would fail the whole turn.
+- **Failover is step-boundary on a `select` carrier (SPEC §8.5).** The failed
+  model is cooled down and the *next* step moves to a healthy model of the same
+  tier; the failing step is not retried, because its selection is frozen.
+- **`engines.dsh` is `>=0.2.0-rc.2 <0.2.3-0`**, and the compatibility matrix
+  admits `0.2.2-alpha.2` … `0.2.2-rc.5` while rejecting `0.2.3-alpha.1` and up.
+
+### Fixed
+
+- **Orchestration can no longer start on a Fast step.** The entry gate read
+  `decisionTier`, which on a `select` carrier describes only the NEXT step, so a
+  session on Fast could enter a CTO run whose prompt landed on a cheap model —
+  the outcome SPEC §7.1 condition 4 promises is impossible. Entry now also
+  requires the tier the pre-set actually wrote for the running step.
+- **A RELEASE now really runs on the session's own model on a `select` carrier.**
+  The pre-set writes before `agent/pre-step` can know the Judge is unreachable,
+  and `agent/request` may not undo it there, so a released turn used to run on a
+  tier the router chose with no evidence. The router now records the session's
+  own route before its first overwrite, stops pre-setting while released, and
+  hands that route back (SPEC §2 step 2, §2.3).
+- **The route notice now states when a verdict only reaches the next step.** On
+  a `select` carrier the step's model was snapshotted before the decision
+  existed, so the notice marks such a move `(next step)` instead of presenting
+  it as the route that served the turn (SPEC §13.1). The field defaults to the
+  `request` carrier, so no existing call site changed meaning.
+- **The pre-set no longer races the availability memo.** The memo is cleared on
+  every config refresh and refilled without awaiting, so an agent created during
+  a refill could reach its first insertion with nothing resolved and fall back to
+  the session selection. Both chains are now warmed from `agent/created`, a
+  serial event the host awaits before releasing queued work (SPEC §2.3,
+  ALIGNMENT §R18.6).
+- **`delegate` no longer crashes the worker on 0.2.2+.** The activation spec sent
+  the top-level `prompt` as a string; `0.2.2-rc.5` types it `ContentBlock[]` and,
+  for `delivery: 'caller'`, runs `contentHasImage()` on it, which throws
+  `TypeError: content.some is not a function`. Every orchestrated delegate call
+  died before the worker started. Both service generations now receive one shared
+  `ContentBlock[]` (ALIGNMENT §R18.14).
+- **`/route-force` works in `manual` mode on a `select` carrier.** The pre-set was
+  gated on `mode === 'auto'`, but on this carrier the pre-set is the ONLY place an
+  override can land — `agent/request` may not change the route. The command
+  answered "Forcing Fast" and changed nothing. The gate now also admits `manual`
+  when an override is active; `off` stays fully passive on both carriers
+  (ALIGNMENT §R18.15).
+- **Orchestration can no longer enter on a step that runs Fast, including the
+  `already-current` case.** The tier the pre-set wrote was only recorded when a
+  `select()` write actually happened. When the resolved route already equalled the
+  session's selection no write occurs, the record stayed empty, and the gate fell
+  back to the Judge's verdict — which on this carrier describes the NEXT step.
+  `selectStepRoute()` now reports a four-state outcome and the tier is recorded for
+  `already-current` too (SPEC §7.1 condition 4, ALIGNMENT §R18.16).
+
+### Known limitations
+
+- **On 0.2.2+ a single-turn chat is session-level routing.** The step's model is
+  snapshotted before `agent/pre-step`, so the Judge's verdict steers the next
+  step. Multi-step tool turns still get judged routing from step 2 on.
+  `/route-force` remains exact in `auto` and `manual`; `off` is fully passive on
+  both carriers. Removing the session-level limit needs an upstream pre-snapshot
+  async hook (tracked as a ROADMAP P2 item).
+- `agent/inbox/inserted` is the pre-snapshot public point this contract uses. It is
+  a synchronous emit, so the pre-set reads the memoized availability map, which is
+  refilled at load, on every config refresh, and awaited on `agent/created` before
+  the agent can be driven. (`agent/inbox/claimed` also fires before the snapshot,
+  but from inside `inbox.claim()`, where the message is already claimed.)
+- **Failover is preceded by the harness's own retries.** A stock profile mounts
+  `dsh-llm-retry`, whose `agent/request-error` listener runs outermost and returns
+  `retry` without calling `next()` while its budget lasts. This plugin's cooldown
+  and next-step steer therefore run once that budget is spent, not on the first
+  429 (SPEC §8.5, ALIGNMENT §R18.18).
+
 ## [0.8.0] - 2026-11-15
 
 Baseline: DSH floor unchanged at `0.2.0-rc.2`; audited against `0.2.1-rc.5` and

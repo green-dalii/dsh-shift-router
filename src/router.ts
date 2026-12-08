@@ -63,6 +63,13 @@ export function createRouterState(): RouterState {
     judgeResolvedModel: null,
     noJudgeNoticed: false,
     releaseTurn: false,
+    decided: false,
+    carrier: null,
+    presetWritten: null,
+    presetTier: null,
+    sessionRoute: null,
+    released: false,
+    selectFailureReported: false,
     lastAudit: null,
     tierUsage: {
       fast: emptyTierUsage(),

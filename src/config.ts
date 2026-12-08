@@ -82,6 +82,16 @@ const JudgeSchema = z.object({
 
 const RoutingSchema = z.object({
   mode: z.union(['auto', 'manual', 'off']).default('auto'),
+  /**
+   * The tier used for a step the Judge has NOT judged yet.
+   *
+   * Only reachable on the `select` carrier (SPEC §2.3): there the step's model
+   * is snapshotted before `agent/pre-step`, so a session's very first turn runs
+   * before any verdict exists. The default is `smart` on purpose — a router
+   * must never silently run unjudged work on the cheap tier. Set `fast` to
+   * restore the 0.2.1 cost profile at the price of a weaker first answer.
+   */
+  initialTier: z.union(['fast', 'smart']).default('smart'),
   judgeTimeout: z.natural().min(1).max(120_000).default(5000),
   judgeMaxTokens: z.natural().min(1).max(100_000).default(4000),
   judgePromptCap: z.natural().min(1).max(1_000_000).default(6000),

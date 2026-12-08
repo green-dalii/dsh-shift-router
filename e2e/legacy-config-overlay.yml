@@ -40,6 +40,12 @@
           - { provider: fake, model: fake-smart, priority: 1 }
     routing:
       mode: auto
+      # Pinned so the two carriers are DISTINGUISHABLE (SPEC §2.3): on a
+      # `select` host a single-turn run stays on this tier because the step's
+      # model is snapshotted before the Judge sees the prompt. With the shipped
+      # default (`smart`) both carriers would print the same model and a broken
+      # pre-set would look exactly like a working Judge.
+      initialTier: fast
       judgeTimeout: 5000
       # Pre-EV values: inert at their defaults.
       window:

@@ -13,7 +13,7 @@
 #   - provenance is attached (`--provenance`), which needs the public repo and
 #     the same OIDC permission.
 #
-# Trigger: push a `v*` tag (`git tag v0.8.0 && git push origin v0.8.0`), or run
+# Trigger: push a `v*` tag (`git tag v0.9.0 && git push origin v0.9.0`), or run
 # the workflow by hand from Actions after checking the version.
 
 name: publish
