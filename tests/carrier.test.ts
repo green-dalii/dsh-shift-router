@@ -26,9 +26,11 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  canPreset,
   detectCarrier,
   presetTier,
   resolvePresetSelection,
+  routeInForce,
   sameRoute,
   type CarrierAgent,
 } from '../src/carrier.js'
@@ -221,5 +223,41 @@ describe('resolvePresetSelection (SPEC §2.3 channel 1)', () => {
     state.modelCooldowns.set('fake/fake-fast', { attempts: 1, until: Date.now() + 60_000 })
     const cooling = (provider: string, model: string) => state.modelCooldowns.has(`${provider}/${model}`)
     expect(resolvePresetSelection(state, config(), available, cooling)).toBeNull()
+  })
+})
+
+/**
+ * The two pure predicates the `select` carrier's correctness rests on.
+ *
+ * Both were previously only exercised indirectly, through handlers whose final
+ * assertions happened to be satisfied by other code paths — so deleting either
+ * one left the whole suite green (ALIGNMENT §R18.17).
+ */
+describe('canPreset (SPEC §2 step 2)', () => {
+  it('allows a pre-set while the router still owns the session', () => {
+    const state = createRouterState()
+    expect(state.released).toBe(false)
+    expect(canPreset(state)).toBe(true)
+  })
+
+  it('refuses a pre-set once the turn released the session', () => {
+    const state = createRouterState()
+    state.released = true
+    expect(canPreset(state)).toBe(false)
+  })
+})
+
+describe('routeInForce (SPEC §2.3, §7.1 condition 4)', () => {
+  it('counts a real write and an already-current route as in force', () => {
+    // Both leave the step on the route: one because it just wrote it, the other
+    // because it already ran there. Gating orchestration on `written` alone is
+    // exactly the defect §R18.16 records.
+    expect(routeInForce('written')).toBe(true)
+    expect(routeInForce('already-current')).toBe(true)
+  })
+
+  it('refuses the two outcomes where the route did not take effect', () => {
+    expect(routeInForce('failed')).toBe(false)
+    expect(routeInForce('no-seam')).toBe(false)
   })
 })

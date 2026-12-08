@@ -50,6 +50,26 @@ export interface PresetRoute {
 }
 
 /**
+ * How a route stands relative to the step that is about to run (SPEC §2.3).
+ *
+ * The distinction matters because "no write was needed" is not "nothing
+ * happened": when the step already runs on the resolved route, that route IS in
+ * force and anything gated on the running tier must honour it. Only `failed`
+ * means the route did not take effect.
+ */
+export type StepRouteOutcome = 'written' | 'already-current' | 'failed' | 'no-seam'
+
+/**
+ * Whether {@link StepRouteOutcome} means the route is in force for this step.
+ *
+ * @param outcome - the outcome of a pre-set or correction write.
+ * @returns true for the two outcomes that leave the step on the route.
+ */
+export function routeInForce(outcome: StepRouteOutcome): boolean {
+  return outcome === 'written' || outcome === 'already-current'
+}
+
+/**
  * Detect the running carrier from the agent's shape (SPEC §2.2 rule 1).
  *
  * Both `model.current` and `model.select` must be functions: a half-present

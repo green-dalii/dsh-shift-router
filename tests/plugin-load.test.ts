@@ -623,6 +623,50 @@ describe('the select carrier wiring (SPEC §2.2, §2.3, §8.5)', () => {
     expect(wire).toBe(incoming)
   })
 
+  // ALIGNMENT §R18.17. The case above cannot catch a handler that reconstructs
+  // the wire from `state.sessionRoute`, because on that session `sessionRoute`
+  // is still null and the reconstruction would be skipped either way. This one
+  // gives the session a real initial selection, lets the pre-set record it and
+  // overwrite the selection, and then demands the wire come back untouched: the
+  // route the pre-set WROTE must win, not the one it remembered.
+  it('does not substitute the remembered session route for the pre-set one', async () => {
+    const { ctx } = harnessContext()
+    await ctxPlugin(ctx, autoConfig())
+    const SESSION_ROUTE = { provider: 'mine', model: 'my-model' }
+    const { agent, selected } = selectableAgent(SESSION_ROUTE)
+    insert(ctx, agent)
+    // The pre-set moved the session onto the router's route (the default
+    // `initialTier` is `smart`) and remembered the user's own choice in
+    // `state.sessionRoute`.
+    const presetRoute = selected()
+    expect(presetRoute).toEqual({ provider: 'fake', model: 'fake-smart' })
+    const incoming = { provider: 'fake', model: 'fake-smart', messages: [] }
+    const wire = await ctx.waterfall(
+      'agent/request',
+      { agent, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => incoming,
+    )
+    // Untouched, and specifically NOT `mine/my-model`.
+    expect(wire).toBe(incoming)
+    expect(wire).not.toMatchObject({ provider: SESSION_ROUTE.provider })
+  })
+
+  // A step's route is frozen before `agent/pre-step`, so proposing anything here
+  // is a hard error on 0.2.2. The handler must therefore be inert even when a
+  // manual override is active — the pre-set is what applies it.
+  it('stays inert on a select carrier even with a manual override pending', async () => {
+    const { ctx } = harnessContext({ commands: { register: () => () => undefined } })
+    await ctxPlugin(ctx, { ...autoConfig(), routing: { mode: 'manual' } })
+    const { agent } = selectableAgent({ provider: 'mine', model: 'my-model' })
+    const incoming = { provider: 'mine', model: 'my-model', messages: [] }
+    const wire = await ctx.waterfall(
+      'agent/request',
+      { agent, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => incoming,
+    )
+    expect(wire).toBe(incoming)
+  })
+
   it('agent/request still rewrites on a 0.2.1-shaped agent', async () => {
     const { ctx } = harnessContext()
     await ctxPlugin(ctx, autoConfig())
@@ -845,6 +889,55 @@ describe('/route-force reaches step 1 on a select carrier (SPEC §2.3)', () => {
     insert(ctx, agent)
     expect(selected()).toEqual({ provider: 'fake', model: 'fake-smart' })
   })
+
+  // README: "`manual`: no judge, only explicit `/route-force` overrides apply".
+  // On a `select` carrier the `agent/request` waterfall may not change the
+  // route, so the pre-set is the ONLY place the override can land. Gating it on
+  // `mode === 'auto'` made `/route-force` answer "Forcing Fast" and change
+  // nothing (ALIGNMENT §R18.15).
+  it('a forced tier still lands on a select carrier in `manual` mode', async () => {
+    const { byName, register } = commandCapture()
+    const { ctx } = harnessContext({ commands: { register } })
+    await ctxPlugin(ctx, { ...autoConfig(), routing: { mode: 'manual' } })
+    const { agent, selected } = selectableAgent()
+    await force(byName, agent, 'fast')
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'fake', model: 'fake-fast' })
+  })
+
+  it('a forced provider/model still lands on a select carrier in `manual` mode', async () => {
+    const { byName, register } = commandCapture()
+    const { ctx } = harnessContext({ commands: { register } })
+    await ctxPlugin(ctx, { ...autoConfig(), routing: { mode: 'manual' } })
+    const { agent, selected } = selectableAgent()
+    await force(byName, agent, 'elsewhere/pinned-model')
+    insert(ctx, agent)
+    expect(selected()).toEqual({ provider: 'elsewhere', model: 'pinned-model' })
+  })
+
+  // `off` means fully passive on BOTH carriers: `agent/request` returns before
+  // the manual-override branch, so a forced route does not reach the wire on a
+  // `request` carrier either. The pre-set must match that, or the two carriers
+  // would disagree about what `off` means (ALIGNMENT §R18.15).
+  it('`off` stays fully passive: a forced route is not written on either carrier', async () => {
+    const { byName, register } = commandCapture()
+    const { ctx } = harnessContext({ commands: { register } })
+    await ctxPlugin(ctx, { ...autoConfig(), routing: { mode: 'off' } })
+    const { agent, selected } = selectableAgent()
+    await force(byName, agent, 'fast')
+    insert(ctx, agent)
+    expect(selected()).toBeUndefined()
+  })
+
+  it('`manual` without an override writes nothing (no judge, no routing)', async () => {
+    const { byName, register } = commandCapture()
+    const { ctx } = harnessContext({ commands: { register } })
+    await ctxPlugin(ctx, { ...autoConfig(), routing: { mode: 'manual' } })
+    const { agent, selected } = selectableAgent()
+    insert(ctx, agent)
+    expect(selected()).toBeUndefined()
+    expect(byName.get('route-force'), '/route-force must stay registered in manual').toBeDefined()
+  })
 })
 
 /**
@@ -930,12 +1023,20 @@ describe('a released turn runs on the session own model (SPEC §2 step 2)', () =
     const SESSION_ROUTE = { provider: 'mine', model: 'my-model' }
     const ctx = deadJudgeContext()
     await ctxPlugin(ctx, autoConfig())
-    const { agent, selected } = selectableAgent(SESSION_ROUTE)
+    const { agent, writes, selected } = selectableAgent(SESSION_ROUTE)
     insert(ctx, agent)
     await driveTurn(ctx, agent)
     insert(ctx, agent)
+    const writesBefore = writes.length
     await driveTurn(ctx, agent)
     expect(selected()).toEqual(SESSION_ROUTE)
+    // Falsifiability (ALIGNMENT §R18.17): asserting only the final selection
+    // hides the defect, because the release handback writes the session route
+    // back and masks a pre-set that wrote again. A released session must do
+    // ZERO further writes — otherwise every later turn appends a `model/selection`
+    // event and its own switch notice, and the session visibly flickers between
+    // the router's route and the user's.
+    expect(writes.length).toBe(writesBefore)
   })
 
   it('keeps router ownership when the Judge answers: a decisive fast verdict pre-sets fast', async () => {
@@ -1127,18 +1228,20 @@ describe('orchestration never starts on a Fast run (SPEC §7.1 condition 4)', ()
  * decided.
  */
 describe('the recorded preset tier does not leak across turns', () => {
-  function selectableAgent() {
-    let selection: { provider: string; model: string } | undefined
+  function selectableAgent(initial?: { provider: string; model: string }) {
+    let selection = initial
+    const writes: Array<{ provider: string; model: string }> = []
     const agent = {
       session: { header: { origin: 'user', delegationDepth: 0 } },
       model: {
         current: () => selection,
         select: (next: { provider: string; model: string }) => {
+          writes.push({ ...next })
           selection = next
         },
       },
     }
-    return { agent: agent as unknown as Agent, selected: () => selection }
+    return { agent: agent as unknown as Agent, selected: () => selection, writes }
   }
 
   function insert(ctx: Context, agent: Agent): void {
@@ -1168,7 +1271,18 @@ describe('the recorded preset tier does not leak across turns', () => {
     )
   }
 
-  it('a turn whose pre-set wrote nothing does not inherit the previous tier', async () => {
+  // The gate reads the tier that SERVES the step, and that value is consumed
+  // every turn. Two things must hold at once: the tier is recorded even when the
+  // pre-set needs no write (ALIGNMENT §R18.16), and a turn must not inherit the
+  // previous turn's answer.
+  //
+  // Timeline here: turn 1 judges `fast`, so the session's tier becomes `fast`.
+  // Turn 2's pre-set therefore resolves the Fast route, which is already
+  // current — no write — so turn 2 ALSO runs Fast even though its own Judge says
+  // `smart`. The CTO prompt must be refused on turn 2. The Judge's `smart`
+  // verdict lands on turn 3, whose pre-set then really writes Smart, and only
+  // there does orchestration start.
+  it('a step that runs Fast refuses orchestration even when its own Judge says smart', async () => {
     const sections = new Map<string, { text: (context: { agent?: Agent }) => string }>()
     const { ctx } = harnessContext({
       subagents: {
@@ -1186,7 +1300,7 @@ describe('the recorded preset tier does not leak across turns', () => {
         variable: () => () => undefined,
       },
     }, {
-      // Fast on turn 1, then Smart on turn 2.
+      // Turn 1: fast. Turns 2+: smart, and asking to orchestrate.
       stream: (function () {
         let call = 0
         return async function* stream() {
@@ -1211,18 +1325,103 @@ describe('the recorded preset tier does not leak across turns', () => {
       routing: { mode: 'auto', initialTier: 'fast' },
       orchestration: { mode: 'auto' },
     })
-    const { agent } = selectableAgent()
+    const { agent, selected, writes } = selectableAgent()
     insert(ctx, agent)
+    const step1 = selected()
     await driveTurn(ctx, agent, 1)
     // Turn 1 ran Fast, so the gate must have refused a CTO run.
     const afterTurn1 = sections.get('shift-router:orchestrator')?.text({ agent }) ?? ''
-    insert(ctx, agent)
-    await driveTurn(ctx, agent, 2)
-    // Turn 2 is Smart and orchestration was released at the turn boundary, so
-    // this turn's own gate decides — not turn 1's leftover.
-    const afterTurn2 = sections.get('shift-router:orchestrator')?.text({ agent }) ?? ''
+    expect(step1).toEqual({ provider: 'fake', model: 'fake-fast' })
     expect(afterTurn1).toBe('')
-    expect(afterTurn2).toContain('CTO')
+
+    insert(ctx, agent)
+    const step2 = selected()
+    const writesBeforeTurn2 = writes.length
+    await driveTurn(ctx, agent, 2)
+    const afterTurn2 = sections.get('shift-router:orchestrator')?.text({ agent }) ?? ''
+    // Turn 2 still runs Fast: the pre-set resolved the already-current Fast
+    // route, so no write happened — and the gate must still see `fast`.
+    expect(step2).toEqual({ provider: 'fake', model: 'fake-fast' })
+    expect(writesBeforeTurn2).toBe(1)
+    expect(afterTurn2).toBe('')
+
+    // Turn 3: the session's tier is now `smart`, so the pre-set really writes
+    // Smart and orchestration is allowed. This is also the no-leak check: turn
+    // 3 needed its own verdict, not turn 1's.
+    insert(ctx, agent)
+    const step3 = selected()
+    await driveTurn(ctx, agent, 3)
+    const afterTurn3 = sections.get('shift-router:orchestrator')?.text({ agent }) ?? ''
+    expect(step3).toEqual({ provider: 'fake', model: 'fake-smart' })
+    expect(afterTurn3).toContain('CTO')
+  })
+
+  // ALIGNMENT §R18.16. The gate reads the tier that SERVES this step. When the
+  // resolved pre-set route already equals the session's current selection, no
+  // `select()` write happens — but the step still runs on that route, so the
+  // tier must still be recorded. Recording only on a real write made
+  // `presetTier` null and dropped the gate back to the Judge's verdict, which
+  // on this carrier describes the NEXT step; the CTO prompt then started on a
+  // Fast step and broke SPEC §7.1 condition 4.
+  it('records the tier even when the pre-set route is already current', async () => {
+    const sections = new Map<string, { text: (context: { agent?: Agent }) => string }>()
+    const { ctx } = harnessContext({
+      subagents: {
+        startActivation: async () => ({
+          childId: 'child',
+          result: Promise.resolve({ output: [], stopReason: 'completed' }),
+          dispose: async () => undefined,
+        }),
+      },
+      systemPrompt: {
+        section: (section: { name: string; text?: (context: { agent?: Agent }) => string }) => {
+          sections.set(section.name, { text: section.text ?? (() => '') })
+          return () => undefined
+        },
+        variable: () => () => undefined,
+      },
+    }, {
+      // Turn 1 judges `fast`; turn 2 judges `smart` (complex, wants a CTO run).
+      stream: (function () {
+        let call = 0
+        return async function* stream() {
+          const tier = call === 0 ? 'fast' : 'smart'
+          call += 1
+          const answer = JSON.stringify({ tier, confidence: 0.95, reason: 'probe', orchestrate: true })
+          yield { type: 'text-delta', index: 0, text: answer }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }
+      })(),
+    }, {
+      register: () => () => undefined,
+      get: (name: string) => (name === 'delegate' ? { name: 'delegate' } : undefined),
+    })
+    await ctxPlugin(ctx, {
+      ...autoConfig(),
+      tiers: {
+        fast: { models: [{ provider: 'fake', model: 'fake-fast', priority: 1 }] },
+        smart: { models: [{ provider: 'fake', model: 'fake-smart', priority: 1 }] },
+      },
+      // `initialTier: 'fast'` puts the session on the Fast model from the start,
+      // so turn 1's pre-set writes, and turn 2's pre-set resolves the SAME route
+      // and needs no write — the state that used to skip the record.
+      routing: { mode: 'auto', initialTier: 'fast' },
+      orchestration: { mode: 'auto' },
+    })
+    const { agent, writes } = selectableAgent()
+    insert(ctx, agent)
+    const step1 = writes.length
+    await driveTurn(ctx, agent, 1)
+    expect(step1).toBe(1) // turn 1 did write
+    insert(ctx, agent)
+    const step2Writes = writes.length
+    await driveTurn(ctx, agent, 2)
+    // No second write: the route was already in force.
+    expect(step2Writes).toBe(step1)
+    // ...and yet the CTO prompt is still refused, because the step runs Fast.
+    const cto = sections.get('shift-router:orchestrator')?.text({ agent }) ?? ''
+    expect(cto).toBe('')
   })
 })
 
@@ -1395,6 +1594,16 @@ describe('failover is step-boundary on a select carrier (SPEC §8.5)', () => {
     return { agent: agent as unknown as Agent, writes }
   }
 
+  /**
+   * A downstream decision the waterfall must propagate verbatim.
+   *
+   * `next()` returning `undefined` is indistinguishable from the handler
+   * returning `undefined` — so a stub that resolves `undefined` cannot tell
+   * "passed the decision through" from "swallowed it". The sentinel makes the
+   * two observable (ALIGNMENT §R18.17).
+   */
+  const DOWNSTREAM = { kind: 'inner-default' } as const
+
   async function reachRequestError(ctx: Context, agent: Agent) {
     return ctx.waterfall(
       'agent/request-error',
@@ -1407,7 +1616,7 @@ describe('failover is step-boundary on a select carrier (SPEC §8.5)', () => {
         retryPolicy: undefined,
         signal: new AbortController().signal,
       } as never,
-      async () => undefined,
+      async () => DOWNSTREAM as never,
     )
   }
 
@@ -1450,9 +1659,10 @@ describe('failover is step-boundary on a select carrier (SPEC §8.5)', () => {
     )
     const before = writes.length
     const action = await reachRequestError(ctx, agent)
-    // Not a retry: the frozen selection would make the rebuild a hard error.
-    expect(action).toBeUndefined()
-    // The next step is steered onto the same tier's healthy model.
+    // Not a retry, and the downstream decision passes through untouched: the
+    // frozen selection would make a rebuild a hard error, so the handler must
+    // hand the loop whatever the inner default said.
+    expect(action).toBe(DOWNSTREAM)
     expect(writes.length).toBe(before + 1)
     expect(writes.at(-1)).toEqual({ provider: 'fake', model: 'fake-alt' })
   })

@@ -63,10 +63,12 @@ import {
   detectCarrier,
   modelSeam,
   resolvePresetSelection,
+  routeInForce,
   routeOf,
   sameRoute,
   type Carrier,
   type PresetRoute,
+  type StepRouteOutcome,
 } from './carrier.js'
 import { formatRouteNotice, routeChanged, type RouteNoticeInput } from './notice.js'
 import {
@@ -489,18 +491,29 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
    * @param route - the route to write; a model still in cooldown was already
    *   filtered by the resolver.
    * @param reason - what put this route on the wire, for verbose logs.
-   * @returns whether a write happened.
+   * @returns how this route stands relative to the step that will run — see
+   *   {@link StepRouteOutcome}. Callers that decide anything on the strength of
+   *   "this step runs on `route`" must accept `written` AND `already-current`;
+   *   treating only `written` as success is what let orchestration start on a
+   *   step whose model the pre-set had resolved but not needed to change
+   *   (ALIGNMENT §R18.16).
    */
   function selectStepRoute(
     agent: Agent,
     state: RouterState,
     route: ResolvedModel,
     reason: string,
-  ): boolean {
+  ): StepRouteOutcome {
     const model = modelSeam(agent)
-    if (model === undefined) return false
+    if (model === undefined) return 'no-seam'
     const target: PresetRoute = { provider: route.provider, model: route.modelId }
-    if (sameRoute(model.current(), target)) return false
+    if (sameRoute(model.current(), target)) {
+      // The step already runs on this route. No write is needed, but the route
+      // IS in force — that is the fact callers need, and it is not the same as
+      // "the pre-set did nothing".
+      vlog(`select: ${route.provider}/${route.modelId} already in force (tier ${route.tier}, ${reason})`)
+      return 'already-current'
+    }
     try {
       model.select(target)
     } catch (error: unknown) {
@@ -513,10 +526,10 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
           `[shift-router] agent.model.select() failed (${reason}); routing falls back to the session selection: ${String(error)}`,
         )
       }
-      return false
+      return 'failed'
     }
     vlog(`select: ${route.provider}/${route.modelId} (tier ${route.tier}, ${reason})`)
-    return true
+    return 'written'
   }
 
   // ── Verbose logging helper ──────────────────────────────────────────
@@ -581,7 +594,9 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     if (!isRoutableAgent(agent)) return
     if (carrierFor(agent) !== 'select') return
     const cfg = getConfig()
-    if (!cfg.enabled || cfg.routing.mode !== 'auto') return
+    // `manual` still needs a warm memo: a `/route-force` issued later resolves
+    // through the same availability predicate (ALIGNMENT §R18.15).
+    if (!cfg.enabled || cfg.routing.mode === 'off') return
     await warmAllTiers()
   })
 
@@ -602,8 +617,15 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     if (carrierFor(agent) !== 'select') return
     if (!isRoutableAgent(agent)) return
     const cfg = getConfig()
-    if (!cfg.enabled || cfg.routing.mode !== 'auto') return
+    if (!cfg.enabled || cfg.routing.mode === 'off') return
     const state = ensureState(agent)
+    // `manual` means "no Judge, but explicit `/route-force` overrides apply"
+    // (README, SPEC §2.3). On the `request` carrier that override is applied in
+    // the `agent/request` waterfall; on this carrier the waterfall is forbidden
+    // from changing the route, so the override can only land here. Skipping the
+    // pre-set in `manual` therefore made `/route-force` answer "Forcing Fast"
+    // and change nothing at all (ALIGNMENT §R18.15).
+    if (cfg.routing.mode !== 'auto' && !state.manualOverride.active) return
     // A released session runs on its OWN model (§2 step 2), so the pre-set must
     // not keep overwriting what it just handed back.
     if (!canPreset(state)) return
@@ -624,14 +646,22 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
       const current = seam?.current()
       if (current !== undefined) state.sessionRoute = { ...current }
     }
-    if (selectStepRoute(agent, state, route, 'pre-set')) {
-      state.presetWritten = routeOf(route)
-      // The tier that will SERVE the next step. Recorded separately from
-      // `currentTier` because that one follows the Judge's verdict, while this
-      // step's model was already snapshotted (SPEC §2.3, §7.1 condition 4).
-      state.presetTier = route.tier
-      applyModelSwitch(route, state)
-    }
+    const outcome = selectStepRoute(agent, state, route, 'pre-set')
+    if (!routeInForce(outcome)) return
+    // The tier that will SERVE the next step. Recorded separately from
+    // `currentTier` because that one follows the Judge's verdict, while this
+    // step's model was already snapshotted (SPEC §2.3, §7.1 condition 4).
+    //
+    // Recorded even when no write was needed: `already-current` means the step
+    // already runs on `route`, which is exactly the fact the orchestration gate
+    // must read. Recording only on `written` left `presetTier` null whenever the
+    // resolved route happened to equal the session's current selection — a
+    // common state, not an exotic one — and the gate then fell back to the
+    // Judge's verdict, which on this carrier describes the NEXT step. That is
+    // how a CTO prompt could start on a Fast step (ALIGNMENT §R18.16).
+    state.presetTier = route.tier
+    state.presetWritten = routeOf(route)
+    applyModelSwitch(route, state)
   })
 
   // ── Turn start: classify + route + (maybe) orchestrate ──────────────
@@ -1044,7 +1074,7 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
       // the turn with a harness error instead of the model error the user needs
       // to see. Record the cooldown (done above) and steer the NEXT step onto
       // the healthy route instead; the current step closes with its real cause.
-      const moved = selectStepRoute(agent, state, fallback, 'failover')
+      const moved = routeInForce(selectStepRoute(agent, state, fallback, 'failover'))
       vlog(
         `⚠ ${provider}/${model} failed (${det.code}) → cooldown; ` +
           (moved
