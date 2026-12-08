@@ -489,3 +489,35 @@ describe('/router allow-workers (C4(a) worker route authorisation)', () => {
     expect((result as { text: string }).text).toContain('does not mount')
   })
 })
+
+/**
+ * SPEC §13 — the carrier line must reach the user, not just the formatter.
+ *
+ * `formatStats` is one block among many that `/router status` assembles, so a
+ * line that exists in the formatter can still be dropped by the renderer. This
+ * drives the command handler, which is the surface a stock profile can read.
+ */
+describe('/router status shows the carrier', () => {
+  it('reports the select carrier and its consequence', async () => {
+    const h = harness()
+    h.state.carrier = 'select'
+    const result = await router(h, 'status') as { kind: string; text: string }
+    expect(result.text).toContain('Carrier:')
+    expect(result.text).toContain('select')
+    expect(result.text.toLowerCase()).toContain('next step')
+  })
+
+  it('reports the request carrier without a downgrade note', async () => {
+    const h = harness()
+    h.state.carrier = 'request'
+    const result = await router(h, 'status') as { kind: string; text: string }
+    expect(result.text).toContain('request')
+    expect(result.text.toLowerCase()).not.toContain('next step')
+  })
+
+  it('says the carrier is unprobed before any agent routes', async () => {
+    const h = harness()
+    const result = await router(h, 'status') as { kind: string; text: string }
+    expect(result.text).toContain('not yet probed')
+  })
+})

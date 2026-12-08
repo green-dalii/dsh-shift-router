@@ -25,6 +25,10 @@ migration is required.
 - **`routing.initialTier`** (`fast` | `smart`, default `smart`). On a `select`
   carrier a session's first turn runs before any verdict exists; this decides
   which tier it uses. `smart` keeps unjudged work off the cheap tier.
+- **`/router status` reports the carrier in force.** On a `select` host per-turn
+  routing is structurally weaker, and nothing else in a stock profile can say so
+  (the log ring has no exporter). The status line names the contract and, for
+  `select`, states that the Judge decides the next step.
 - `tests/carrier.test.ts` (22 cases): total probing (hostile, absent and partial
   seams), route equality including the omitted effort, and pre-set resolution
   with cooldowns and `/route-force`.

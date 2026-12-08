@@ -263,14 +263,20 @@ Rules:
    consulted at runtime: a version string cannot distinguish a patched host
    from an unpatched one, and the range is a packaging declaration, not a
    capability bit.
-2. **A missing probe degrades, never throws.** An `agent` without `model.select`
+2. **The carrier is reported, not inferred by the user.** `/router status` names
+   it, and on `select` states that the Judge decides the next step. A user who
+   expects per-turn routing would otherwise read the documented downgrade as a
+   bug, and §13 forbids relying on a log line for that (no shipped composition
+   registers an exporter). Before the first probe the line says so rather than
+   guessing a contract.
+3. **A missing probe degrades, never throws.** An `agent` without `model.select`
    is a `request` carrier. A listener that throws would abort a turn, so the
    `agent/inbox/inserted` handler is total: every failure path logs and returns.
-3. **`agent/request` never proposes a provider/model change on a `select`
+4. **`agent/request` never proposes a provider/model change on a `select`
    carrier.** `@deepseek-ai/dsh-agent-loop` rejects such a proposal with a hard
    error (`"…after step preparation fixed…"`), which would fail the whole turn.
    On that carrier the handler only records `lastRequestProvider/Model` (§8.4).
-4. **Failover on a `select` carrier is step-boundary, not attempt-bound.** The
+5. **Failover on a `select` carrier is step-boundary, not attempt-bound.** The
    step's selection is frozen once preparation starts, so a retry cannot move to
    another model. The router marks the model into cooldown and calls
    `agent.model.select()` for the **next** step instead of returning
@@ -318,7 +324,7 @@ carried forward.
 **A release completes on this carrier too (§2 step 2).** The pre-set runs before
 `agent/pre-step` can discover that every Judge rung failed, so by the time the
 turn is released the session selection already carries the router's route, and
-`agent/request` may not undo it (§2.2 rule 3). The release is therefore finished
+`agent/request` may not undo it (§2.2 rule 4). The release is therefore finished
 in `agent/pre-step`: the router records the session's own route the first time it
 overwrites the selection, stops pre-setting while released, and hands that route
 back. A working Judge on a later turn resumes pre-setting. Without this, a
@@ -335,7 +341,7 @@ Normative consequences, all of them observable:
 - The route notice (§13.1) reports the tier that **served the turn**, plus the
   tier the Judge selected for the next step when they differ.
 - `agent/request` on this carrier must not change provider/model/effort
-  (§2.2 rule 3).
+  (§2.2 rule 4).
 
 **The memo must be warm before the insertion.** The pre-set is synchronous, so it
 can only read the memoized availability map (`ctx.llm.resolveModelInfo` results).

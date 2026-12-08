@@ -1561,7 +1561,28 @@ SPEC §7.1 条件 4 明写"没有任何配置开关能把编排提示词放到�
 另补一条交互用例：failover 把下一步切到健康模型后，工具续步触发的预置**不会**把它覆盖回刚失败的
 模型——因为预置与 failover 读的是同一张冷却表。这是双通道最容易互相打脸的地方。
 
-### R18.12 残余风险
+### R18.12 载体对用户不可见（本轮自查发现）
+
+`select` 载体上按轮路由结构性变弱，这是记录在案的取舍。但**用户无从得知**：所有插件日志都进
+`ctx.logger` 的环形缓冲，而发布版 DSH 组合不注册任何 exporter（SPEC §13），`/router status`
+此前也完全不提载体。
+
+后果是：期待按轮路由的用户会把降级读成"插件坏了"，而诊断里找不到任何反驳的证据。
+
+修法：`formatStats` 增加一行 `Carrier:`。
+
+| 状态 | 输出 |
+|---|---|
+| 未探测 | `not yet probed (no agent has been routed this session)` |
+| `request` | `request (per-turn: the Judge decides this turn's model)` |
+| `select` | `select (DSH 0.2.2+: the Judge decides the NEXT step, so a single-turn chat uses the tier chosen in advance)` |
+
+未探测时**不猜**：在探测之前声称任一契约，等于在诊断里写猜测。
+
+两条用例走真实的 `/router status` handler，而不是只测格式化函数——一个存在于格式化器里但被渲染
+层丢掉的字符串，和不存在没有区别。
+
+### R18.13 残余风险
 
 - `agent.inbox` / `agent.model` 均为公开类型面（`dsh-agent` 的 `runtime-types.ts`），
   但上游无兼容性承诺。探测失败时降级为"不路由 + 一条日志"，不抛错。

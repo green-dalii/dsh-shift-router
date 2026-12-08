@@ -14,6 +14,7 @@ import {
   computeCostTelemetry,
   computeStats,
   estimateCost,
+  formatStats,
   formatUsd,
   getModelPricing,
 } from '../src/stats.js'
@@ -146,5 +147,42 @@ describe('formatUsd', () => {
     expect(formatUsd(0)).toBe('$0')
     expect(formatUsd(0.0012)).toBe('$0.0012')
     expect(formatUsd(3.456)).toBe('$3.46')
+  })
+})
+
+/**
+ * SPEC §13 — diagnostics must reach a stock profile.
+ *
+ * On a `select` carrier (DSH 0.2.2+) per-turn routing is structurally weaker:
+ * the step's model is snapshotted before the Judge reads the prompt, so a
+ * single-turn chat runs on the tier chosen in advance. That is a documented
+ * trade-off, not a defect — but a user cannot discover it from behaviour alone.
+ * `/router status` is the one surface a stock profile can read (the log ring has
+ * no exporter), so it has to say which carrier is in force and what that costs.
+ */
+describe('status reports the carrier (SPEC §2.2, §13)', () => {
+  it('names the select carrier and its consequence', () => {
+    const state = createRouterState()
+    state.carrier = 'select'
+    const text = formatStats(state, makeConfig())
+    expect(text).toContain('select')
+    expect(text.toLowerCase()).toContain('next step')
+  })
+
+  it('names the request carrier without a downgrade warning', () => {
+    const state = createRouterState()
+    state.carrier = 'request'
+    const text = formatStats(state, makeConfig())
+    expect(text).toContain('request')
+    expect(text.toLowerCase()).not.toContain('next step')
+  })
+
+  it('says the carrier is not yet probed rather than guessing one', () => {
+    // `carrier` is null until the first agent is seen; claiming either contract
+    // before a probe would be a guess in a diagnostic.
+    const state = createRouterState()
+    const text = formatStats(state, makeConfig())
+    expect(text).toContain('Carrier:')
+    expect(text).toContain('not yet probed')
   })
 })
