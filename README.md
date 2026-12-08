@@ -66,7 +66,7 @@ is nothing to authorize.
 
 ```sh
 npm pack      # or download the release tarball
-dsh plugin --profile web add ./dsh-shift-router-0.7.0.tgz
+dsh plugin --profile web add ./dsh-shift-router-0.9.0.tgz
 ```
 
 Prebuilt as well, and the option to reach for when a registry is not available.

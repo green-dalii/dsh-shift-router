@@ -60,7 +60,7 @@ dsh plugin --profile web add dsh-shift-router
 
 ```sh
 npm pack      # 或下载 release 里的 tarball
-dsh plugin --profile web add ./dsh-shift-router-0.7.0.tgz
+dsh plugin --profile web add ./dsh-shift-router-0.9.0.tgz
 ```
 
 同样是预构建产物；无法访问 registry 时用这条。
