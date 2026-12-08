@@ -1437,7 +1437,8 @@ R17 的结论是"0.2.2 没有载体，钉死上限"。用户要求按 R17 未尝
 - 单步轮 = 会话级选择。Judge 的判定只作用于下一步。
 - 多步工具轮：第 1 步用预置 tier，第 2..n 步用 Judge 的判定。
 - `/route-force` 仍精确（走预置路径，能命中第 1 步）。
-- 新增 `routing.initialTier`（默认 `fast`），作为"尚未有判定"时的起始 tier。
+- 新增 `routing.initialTier`（默认 `smart`；最初提交时写作 `fast`，同节末尾记录了
+  改成 `smart` 的原因），作为"尚未有判定"时的起始 tier。
 
 不采用 reject + 重入队：R17.3 已实测 `wakeDriver()` 对运行中的 driver 丢弃唤醒，
 重入队的消息无人领取。该路径依赖未公开的唤醒语义，不重试。
@@ -1592,6 +1593,109 @@ SPEC §7.1 条件 4 明写"没有任何配置开关能把编排提示词放到�
 - `select` 载体上 failover 无法在同一 step 内重试（选择已冻结），只能标记 cooldown
   并把选择指向下一个健康模型。用户可见后果：失败的那一步不会被救回。
 - 未在 `0.2.0-rc.2` / `0.2.1-rc.1` 上重跑 e2e；`request` 分支代码未改动，风险低。
+
+### R18.14 `delegate` 在 0.2.2 上必然崩溃（已修）
+
+发布前对抗性审查用**宿主的真实函数**复现：`buildDelegateSpec` 把顶层 `prompt` 发成字符串，
+而 `0.2.2-rc.5` 的契约是 `ContentBlock[]`（`dsh-subagent/src/types.ts:156`）。`delivery: 'caller'`
+时宿主把它原样交给 `contentHasImage()`，后者执行 `content.some(...)`：
+
+```
+TypeError: content.some is not a function
+```
+
+（`dsh-subagent/lib/index.js:1557` 取 `spec.prompt`，`dsh-llm/lib/index.js:642` 消费。）
+
+后果：编排一进 delegate 就崩，0.2.2+ 上编排不可用。为什么测试没抓到：`tests/delegate.test.ts`
+的 10 个用例全部用 mock 的 `startActivation`，只校验插件自己构造的 spec，从不把它交给宿主。
+这正是 R17.3 记过的"探针走的不是宿主真实路径"。
+
+修法：两代 `prompt` 都发 `ContentBlock[]`，且是**同一个数组**。测试改为调用宿主真实的
+`contentHasImage`（`@deepseek-ai/dsh-llm` 导出），并加一条反向用例——字符串形状必须仍然抛错，
+否则回归测试本身失去意义。
+
+### R18.15 `/route-force` 在 `manual` 模式的 `select` 载体上静默失效（已修）
+
+`agent/inbox/inserted` 的预置要求 `routing.mode === 'auto'`，而 `select` 载体上
+`agent/request` 不回写路由。两者相乘的结果：`manual` 模式下 `/route-force` 回
+"Forcing Fast"，但模型不动，且无日志。
+
+实测矩阵（修复前）：
+
+| mode | 载体 | 结果 |
+|---|---|---|
+| `auto` | select | 生效 |
+| `manual` | select | **失效** |
+| `off` | select | 失效 |
+| `manual` | request | 生效 |
+
+`off` 在两个载体上都失效，两边一致，属于"完全被动"的定义，不是缺陷。`manual` 是不对称的那个：
+README 明写"only explicit `/route-force` overrides apply"。
+
+修法：预置的门改成 `mode !== 'off' && (mode === 'auto' || manualOverride.active)`。
+`agent/created` 的预热同样放宽到 `mode !== 'off'`，否则 `manual` 下 `listModels` 缓存是冷的，
+`/route-force` 解析不出可用模型。新增 4 条用例钉住三个模式。
+
+### R18.16 编排仍可能落在 Fast 步（已修）
+
+`presetTier` 只在 `selectStepRoute()` **真的写入**时记录。而 `selectStepRoute()` 在
+"目标路由 == 当前选择"时直接 `return false`——那是一个常见状态（会话本来就停在预置要选的
+那个模型上），不是边角情况。此时 `presetTier` 为 null，编排门禁退回读 Judge 的
+`decisionTier`，而那个值在 `select` 载体上只描述**下一步**。结果：CTO 提示词落到 Fast 步，
+违反 SPEC §7.1 条件 4。
+
+实测（修复前，用仓库自己的 harness）：`step2 snapshot = fake/fake-fast` 且 `step2 CTO = true`。
+
+更要注意的是：`tests/plugin-load.test.ts` 原来那条用例把这个行为**写成了期望**
+（`expect(afterTurn2).toContain('CTO')`），等于把缺陷钉成了契约。
+
+修法：`selectStepRoute()` 返回四态 `StepRouteOutcome`
+（`written` / `already-current` / `failed` / `no-seam`），新增纯函数 `routeInForce()`
+把前两者判为"路由已生效"。预置据此记录 `presetTier`——包括 `already-current` 的情况。
+原用例按真实语义重写：turn 2 仍跑 Fast 且 CTO 必须关闭，turn 3 预置真正写入 Smart 后才允许编排，
+这样同时覆盖"不跨轮泄漏"。
+
+### R18.17 四个测试盲区（已补）
+
+变异测试（逐条改代码、跑全量、还原）发现 4 个变异**零失败**，且都落在 v0.9.0 的核心支柱上：
+
+| 变异 | 修复前失败数 | 修复后 |
+|---|---|---|
+| 删 `canPreset` 早退 | 0 | 1 |
+| 删 `released` latch | 0 | 1（`expected 4 to be 3`） |
+| `agent/request` 注入 `sessionRoute` | 0 | 1（`expected mine to be fake`） |
+| `request-error` 改重试 | 0 | 1（`expected {kind:'retry'} to be {kind:'inner-default'}`） |
+
+根因是三类弱断言，已逐条加强：
+
+1. **只断言最终值，不断言写入次数。** 释放回退会把会话路由写回去，掩盖"又预置了一次"。
+   改为在第二次插入前后比较 `writes.length`。
+2. **会话没有初始选择。** `sessionRoute` 永远是 null，注入逻辑等于没被验证。改为给会话一个
+   真实初始选择，让预置先记录再覆盖，然后断言 wire 原样返回且**不是**被记住的那个路由。
+3. **`next()` 桩返回 `undefined`。** 无法区分"透传"与"吞掉"。改为哨兵值
+   `{ kind: 'inner-default' }`，断言 `toBe(DOWNSTREAM)`。
+
+另外给两个纯函数 `canPreset` / `routeInForce` 补了直接用例——它们此前只被间接覆盖，
+删掉后全suite 仍然全绿。
+
+### R18.18 `llm-retry` 在 waterfall 外层先接手（宿主行为，已写入文档）
+
+标准 profile 的 `dsh-base` 先挂 `llm-retry`，`shift-router` 后挂。Cordis waterfall 最外层先跑，
+而 `llm-retry` 在预算内直接返回 `{ kind: 'retry' }` 且不调 `next()`。实测：
+
+```
+attempt 1..5 routerRan = false  action = {"kind":"retry"}
+attempt 6      routerRan = true  action = undefined
+```
+
+默认策略覆盖 `RATE_LIMIT`/`SERVER`/`TIMEOUT`/`TRANSPORT`/`EMPTY_RESPONSE`，`maxRetries: 5`。
+
+结论：插件的冷却与换路在**重试预算耗尽之后**才执行，不是替代重试。两者顺序正确，但读者不能
+预期"第一个 429 就记冷却"。这不是插件缺陷，已写入 SPEC §8.5 的 normative 段落。
+
+同时修正 §8.5 原来的错误理由：返回 `{ kind: 'retry' }` 并不会让 loop 的 guard 报错——`prepareRequest`
+用同一个 `decision.selection` 播种（`{ ...controls, ...selection }`），重提的路由与冻结值相等，
+guard 沉默。真实理由是"重试只能重打同一个失败模型"。
 
 ## 明确不对齐（附理由）
 

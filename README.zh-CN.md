@@ -15,8 +15,8 @@
 [![npm](https://img.shields.io/npm/v/dsh-shift-router?logo=npm)](https://www.npmjs.com/package/dsh-shift-router)
 [![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%86%92%200.2.2--rc.5-blue)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-green)](https://nodejs.org)
-[![Tests](https://img.shields.io/badge/tests-459%20passing-brightgreen)](#开发)
-[![Coverage](https://img.shields.io/badge/coverage-82.14%25%20lines-green)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-536%20passing-brightgreen)](#开发)
+[![Coverage](https://img.shields.io/badge/coverage-84.59%25%20lines-green)](.github/workflows/ci.yml)
 [![DSH plugin](https://img.shields.io/badge/dsh--plugin-✅-green)](https://github.com/topics/dsh-plugin)
 
 </div>
@@ -68,7 +68,7 @@ dsh plugin --profile web add ./dsh-shift-router-0.7.0.tgz
 ### 从 git 安装
 
 ```sh
-dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.8.0
+dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.9.0
 ```
 
 git 安装拉到的是**源码而非构建产物**，因此由包的 `prepare` 脚本构建 `dist/`。pnpm ≥ 10 默认拒绝 git 依赖的 `prepare`——若第一次 `add` 失败，把 pnpm 打印的确切包键复制进 profile 的 `pnpm-workspace.yaml` 后重新执行：
@@ -78,7 +78,7 @@ allowBuilds:
   dsh-shift-router: true
 ```
 
-> 这等于允许该包的代码在安装时于你的机器上执行，且不在 agent 沙箱内。请锁定 tag 或 commit（`…#v0.8.0`、`…#<sha>`），避免后续 push 悄悄改变你实际运行的内容。
+> 这等于允许该包的代码在安装时于你的机器上执行，且不在 agent 沙箱内。请锁定 tag 或 commit（`…#v0.9.0`、`…#<sha>`），避免后续 push 悄悄改变你实际运行的内容。
 
 ### 从本地检出安装（开发用）
 
@@ -288,7 +288,7 @@ Harness 原生的 `subagent` 工具是**异步**的：工具立即返回 `starte
 
 ```sh
 npm run build       # tsc（host → dist/）+ tsc client + tsdown（client bundle → dist/client.js）
-npm test            # vitest（26 个文件、459 个测试：EV 路由 / 故障转移签名 / 裁判解析与提示词契约 / 裁判来源与可用性阶梯与决策协议 / 编排与阻塞式 delegate / 配置 schema 与迁移 / 遥测 / 路由通知 / release 装配 / 配置注册表与 GUI 表单模型 + 卡片 UX + 模型目录 / 打包安装契约）
+npm test            # vitest（27 个文件、536 个测试：EV 路由 / 故障转移签名 / 裁判解析与提示词契约 / 裁判来源与可用性阶梯与决策协议 / 编排与阻塞式 delegate / 配置 schema 与迁移 / 遥测 / 路由通知 / release 装配 / 配置注册表与 GUI 表单模型 + 卡片 UX + 模型目录 / 打包安装契约）
 npm run typecheck
 ```
 

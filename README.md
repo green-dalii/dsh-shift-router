@@ -17,8 +17,8 @@ the table in [ROADMAP.md § Upstream alignment](ROADMAP.md#upstream-alignment), 
 [![npm](https://img.shields.io/npm/v/dsh-shift-router?logo=npm)](https://www.npmjs.com/package/dsh-shift-router)
 [![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%86%92%200.2.2--rc.5-blue)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-green)](https://nodejs.org)
-[![Tests](https://img.shields.io/badge/tests-459%20passing-brightgreen)](#development)
-[![Coverage](https://img.shields.io/badge/coverage-82.14%25%20lines-green)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-536%20passing-brightgreen)](#development)
+[![Coverage](https://img.shields.io/badge/coverage-84.59%25%20lines-green)](.github/workflows/ci.yml)
 [![DSH plugin](https://img.shields.io/badge/dsh--plugin-✅-green)](https://github.com/topics/dsh-plugin)
 
 </div>
@@ -74,7 +74,7 @@ Prebuilt as well, and the option to reach for when a registry is not available.
 ### From git
 
 ```sh
-dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.8.0
+dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.9.0
 ```
 
 A git install fetches **source, not artifacts**, so the package's `prepare`
@@ -88,7 +88,7 @@ allowBuilds:
 ```
 
 > This authorizes the package's code to execute on your machine at install time,
-> outside the agent sandbox. Pin a tag or commit (`…#v0.8.0`, `…#<sha>`) so a
+> outside the agent sandbox. Pin a tag or commit (`…#v0.9.0`, `…#<sha>`) so a
 > later push cannot change what you actually run.
 
 ### From a local checkout (development)
@@ -320,7 +320,7 @@ the turn simply runs on Smart, with no delegation and no audit.
 
 ```sh
 npm run build       # tsc (host → dist/) + tsc client + tsdown (client bundle → dist/client.js)
-npm test            # vitest (459 tests across 26 files: EV routing / failover signatures / judge parsing + prompt contract / judge sources + the availability ladder + the decision protocol / orchestration + blocking delegate / config schema + migration / telemetry / route notices / release wiring / config registries + GUI form model + card UX + model catalog / packaged-install contract)
+npm test            # vitest (536 tests across 27 files: EV routing / failover signatures / judge parsing + prompt contract / judge sources + the availability ladder + the decision protocol / orchestration + blocking delegate / config schema + migration / telemetry / route notices / release wiring / config registries + GUI form model + card UX + model catalog / packaged-install contract)
 npm run typecheck
 ```
 

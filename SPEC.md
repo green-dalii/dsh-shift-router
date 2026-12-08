@@ -303,8 +303,9 @@ So the router uses two channels:
    best healthy model and calls `agent.model.select()` — but only when the
    target differs from `agent.model.current()`, so an unrelated insertion
    (runtime-context injection, steering, a tool's `additionalContexts`) is a
-   no-op. The tier comes from `/route-force` when set, else the state's
-   `currentTier`, which starts at `fast` and is what every later turn inherits.
+   no-op. The tier comes from `/route-force` when set, else `routing.initialTier`
+   (`smart` by default; §12.1.1) for a session the Judge has never decided, else
+   `state.currentTier`, which every later turn inherits.
 2. **Correction (asynchronous).** `agent/pre-step` still runs the Judge and
    still records `state.currentTier`; its effect lands on the **next** step
    through `select()`. A multi-step turn therefore runs step 1 on the pre-set
@@ -334,10 +335,11 @@ the one outcome release exists to prevent.
 Normative consequences, all of them observable:
 
 - The Judge's verdict for the current turn is **not** applied to the current
-  turn's first step. The state's initial tier — `fast` — is what the very first
-  turn of a session uses; `/route-force` changes it explicitly.
-- `/route-force` remains exact: it is applied in the pre-set path, so it does
-  reach step 1.
+  turn's first step. `routing.initialTier` — `smart` by default — is what the very
+  first turn of a session uses; `/route-force` changes it explicitly.
+- `/route-force` remains exact in `auto` and `manual`: it is applied in the
+  pre-set path, so it does reach step 1. In `off` the router is fully passive and
+  no override is applied on either carrier (§12.1.1, ALIGNMENT §R18.15).
 - The route notice (§13.1) reports the tier that **served the turn**, plus the
   tier the Judge selected for the next step when they differ.
 - `agent/request` on this carrier must not change provider/model/effort
@@ -358,7 +360,12 @@ selection. Measured on `0.2.2-rc.2`: `wakeDriver()` only latches a wake for a
 `maintenance` or aborted driver, so a message re-queued from a running driver is
 never claimed and the turn closes with no `user/message` at all (ALIGNMENT
 §R17.3, §R18.3). The pre-set channel is the only synchronous, public, and
-non-destructive point before the snapshot.
+non-destructive point before the snapshot: `agent/inbox/claimed` also fires
+before `model.current()` (it is emitted from `inbox.claim()`, which the loop
+calls on the line above the snapshot), but a message is already claimed by then
+and the write would be a side effect of the claim rather than of the arrival —
+and it does not fire for the runtime-context injections that put the step
+together. `inserted` is the arrival, so it is the point this contract names.
 
 ---
 
@@ -853,9 +860,14 @@ back to the router's current model. No transcript archaeology.
 ### 8.5 Failover on a `select` carrier (normative)
 
 A `select`-carrier step's provider/model is frozen once preparation starts (§2.3),
-so `agent/request-error` **cannot** return `{ kind: 'retry' }` — the rebuild would
-re-propose the same route and the loop's guard would reject it, failing the turn
-with a harness error instead of a model error.
+so a `{ kind: 'retry' }` here cannot rescue the step. The reason is not that the
+retry would raise a harness error — it would not: `prepareRequest` seeds the
+waterfall from the same `decision.selection`
+(`agent-loop/src/agent.ts`, `{ ...controls, ...selection }`), so re-proposing that
+route compares equal to the frozen one and the guard stays silent. The real
+reason is that the retry can only re-propose **the same failed model**: the
+selection it must agree with is the one that just failed, so the retry burns the
+same route again instead of moving to a healthy one.
 
 The handler therefore does exactly two things on that carrier, in this order:
 
@@ -864,10 +876,21 @@ The handler therefore does exactly two things on that carrier, in this order:
 2. Call `agent.model.select()` with the same tier's next healthy model, so the
    next step begins on a healthy route.
 
-It returns `undefined` (delegating to `next()`), so the loop reports the original
-failure and closes the step. The user-visible consequence, stated plainly: on a
-`select` carrier a failover does not save the step that failed; it saves the next
-one. On a `request` carrier the retry still happens inside the same step.
+It returns `next()` untouched, so the loop reports the original failure and closes
+the step. The user-visible consequence, stated plainly: on a `select` carrier a
+failover does not save the step that failed; it saves the next one. On a
+`request` carrier the retry still happens inside the same step.
+
+**Upstream interaction (normative).** A stock profile also mounts
+`@deepseek-ai/dsh-llm-retry`, which registers its own `agent/request-error`
+listener. Cordis runs a waterfall from the OUTERMOST listener inward, and
+`llm-retry` returns a `retry` action without calling `next()` while its budget
+lasts (`RATE_LIMIT`, `SERVER`, `TIMEOUT`, `TRANSPORT`, `EMPTY_RESPONSE`; default
+`maxRetries: 5`). This plugin's listener is therefore reached only once that
+budget is spent — the cooldown/steer behaviour above runs after the retries, not
+instead of them. Both are correct in that order; a reader must not expect the
+cooldown to be recorded on the first 429. ALIGNMENT §R18.18 records the
+measurement.
 
 ---
 
@@ -1181,12 +1204,16 @@ because it is the only one that names the tier, the Judge's verdict and the reas
 - **Channel.** The `agent/pre-step` waterfall: await `next()`, pass a `reject` decision
   through untouched, and otherwise return it plus one `createUserMessage`
   (`@deepseek-ai/dsh-llm`) carrying
-  `source: { kind: 'plugin', plugin: 'shift-router', form: 'notice', summary }` — the
-  channel the harness's own model-selection notice uses. A rejected or aborted step
-  carries none.
-- **The text names the plugin.** `source.plugin` is durable but never rendered (the Chat
-  client's `NoticeBody` draws the content only; the collapsed row draws `summary`), so
-  every notice starts with a literal `[shift-router]`. Rationale: ALIGNMENT §R9.
+  `source: { kind: 'model-selection', form: 'notice', summary }` — the channel the
+  harness's own model-selection notice uses. A rejected or aborted step carries none.
+  The `kind` is producer-owned and must not be `'plugin'`: the format-v4 session
+  admission rejects that value outright
+  (`dsh-session-format-v3-to-v4`, "a format v4 message requires a producer-owned
+  source kind"). ALIGNMENT §R14 records the measurement.
+- **The text names the plugin.** The notice body starts with a literal `[shift-router]`
+  because the Chat client's `NoticeBody` draws the content only and the collapsed row
+  draws `summary` — neither renders a producer field, and `source` carries no
+  `plugin` member. Rationale: ALIGNMENT §R9, §R14.
 - **Emitted** whenever the decision moves the turn to a different tier or model, and on
   every judged turn when `ux.routerLogVerbose` is set — including one that holds
   position, which is what that switch promises. Never for a non-routable agent, a
