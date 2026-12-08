@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { contentHasImage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import {
   DELEGATE_DESCRIPTION,
@@ -49,12 +50,40 @@ describe('buildDelegateSpec', () => {
     expect(spec.provider).toBe('spawn')
     expect(spec.label).toBe('worker')
     expect(spec.delivery).toBe('caller')
-    expect(spec.prompt).toBe('do the thing')
     expect(spec.parent).toBe(parent)
     expect(spec.signal).toBe(signal)
     // rc.2 shape: the prompt is ContentBlock[] and the parent lives on request.
     expect(spec.request.parent).toBe(parent)
     expect(spec.request.prompt).toEqual([{ type: 'text', text: 'do the thing' }])
+  })
+
+  it('sends the top-level prompt as ContentBlock[], not a string', () => {
+    // Regression (ALIGNMENT §R18.14): 0.2.2-rc.5 consumes the top-level `prompt`
+    // for `delivery: 'caller'` by calling `contentHasImage(prompt)`, which does
+    // `content.some(...)`. A string there throws
+    // `TypeError: content.some is not a function` inside the subagent manager,
+    // so every delegate call died before the worker started.
+    const spec = buildDelegateSpec({ parent, prompt: 'do the thing', signal })
+    expect(Array.isArray(spec.prompt)).toBe(true)
+    expect(typeof spec.prompt).not.toBe('string')
+    expect(spec.prompt).toEqual([{ type: 'text', text: 'do the thing' }])
+    // The array a 0.2.2 host scans is the exact array it will deliver.
+    expect(spec.prompt).toBe(spec.request.prompt)
+  })
+
+  it('survives the 0.2.2 host image probe without throwing', () => {
+    // The HOST'S OWN function, not a stand-in: `0.2.2-rc.5`'s subagent manager
+    // runs exactly this on the top-level `prompt` for `delivery: 'caller'`.
+    // A string makes it throw `content.some is not a function`.
+    const spec = buildDelegateSpec({ parent, prompt: 'do the thing', signal })
+    expect(() => contentHasImage(spec.prompt)).not.toThrow()
+    expect(contentHasImage(spec.prompt)).toBe(false)
+  })
+
+  it('would still throw on the string shape it used to send', () => {
+    // Falsifiability guard: if this stops throwing, the regression test above
+    // has stopped meaning anything.
+    expect(() => contentHasImage('do the thing' as never)).toThrow(TypeError)
   })
 
   it('puts a pinned route on both shapes', () => {

@@ -15,6 +15,12 @@
  * The helper in `delegate.ts` sends both shapes in one spec; each generation
  * reads the fields it knows and ignores the others.
  *
+ * Both generations take the task as `ContentBlock[]`. The top-level `prompt` was
+ * documented as a plain string in an earlier revision of this file and the
+ * delegate tool sent one; `0.2.2-rc.5` consumes that field as `ContentBlock[]`
+ * and crashed on it (ALIGNMENT §R18.14). The type here is the contract, so it
+ * names the array for both shapes.
+ *
  * A child asset (`output`, `stopReason`) mirrors the documented
  * `SubagentResult`; the public promise settles with a stop reason instead of
  * rejecting for ordinary child failures.
@@ -56,8 +62,11 @@ export interface DelegateActivationSpec {
   label: string
   delivery: 'caller'
   signal: AbortSignal
-  /** rc.5 shape. */
-  prompt: string
+  /**
+   * rc.5 shape. `ContentBlock[]`, and the same array as `request.prompt`:
+   * `0.2.2-rc.5` runs `contentHasImage(prompt)` on it for `delivery: 'caller'`.
+   */
+  prompt: readonly ContentBlock[]
   parent: Agent
   agentOptions?: DelegateAgentOptions
   /** rc.2 shape. */
