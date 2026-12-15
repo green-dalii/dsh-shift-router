@@ -1,0 +1,12 @@
+# dsh-shift-router — browser check overlay
+#
+# Applied by e2e/browser-check.mjs on top of the scratch web profile. It mounts
+# the credential-free fake adapter so the Host model catalog advertises
+# providers for the card's dropdowns to list; without it the scratch profile
+# has no configured provider and every dropdown is manual entry by design.
+#
+# Relative paths in `insert` entries are anchored beside THIS patch file.
+
+- insert:
+    - id: shift-router-browser-fake-adapter
+      name: ./fake-adapter.mjs

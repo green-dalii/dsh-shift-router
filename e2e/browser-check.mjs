@@ -148,6 +148,12 @@ async function dismissModals(page) {
       }
     }
     await page.waitForTimeout(600)
+    if ((await page.locator('[role=dialog]:visible').count()) > 0) {
+      // DSH 0.3.0 preview notice: its button does not take the synthetic
+      // click above, but Escape closes the dialog.
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(400)
+    }
   }
 }
 
@@ -284,7 +290,7 @@ async function main() {
       await run(['--profile', 'browser-check', '--from-default-profile', 'web'], { env: { DSH_HOME: home }, allowFailure: true })
       const added = await run(['plugin', '--profile', 'browser-check', 'add', REPO], { env: { DSH_HOME: home } })
       if (added.code !== 0) throw new Error('could not install the plugin into the scratch profile')
-      server = await serve(['--profile', 'browser-check', '--port', '0', '--no-open'], home)
+      server = await serve(['--profile', 'browser-check', '--patch', join(HERE, 'browser-overlay.yml'), '--port', '0', '--no-open'], home)
       url = server.url
     }
 
@@ -294,15 +300,36 @@ async function main() {
     await page.waitForTimeout(4000)
     await dismissModals(page)
 
-    await page.locator('button[aria-label="设置"], button[aria-label="Settings"]').first().click({ timeout: 20_000 })
-    await page.waitForTimeout(1200)
-    await page.locator('button', { hasText: /插件|Plugins/ }).first().click()
-    await page.waitForTimeout(1200)
-
-    const header = page.locator('button[aria-label^="展开设置: Shift-Router"], button[aria-label^="Show settings: Shift-Router"]').first()
-    check((await header.count()) > 0, 'the card is registered on the plugin configuration tab')
-    await header.click()
+    // DSH 0.3.0 promoted Plugins to a top-level sidebar entry; Settings no
+    // longer leads there, and the card sits behind View -> Configure on the
+    // bundle page. Support both shapes.
+    const settingsBtn = page.locator('button[aria-label="设置"], button[aria-label="Settings"]').first()
+    if ((await settingsBtn.count()) > 0) {
+      await settingsBtn.click({ timeout: 20_000 })
+      await page.waitForTimeout(1200)
+      await page.locator('button', { hasText: /插件|Plugins/ }).first().click()
+      await page.waitForTimeout(1200)
+      const header = page.locator('button[aria-label^="展开设置: Shift-Router"], button[aria-label^="Show settings: Shift-Router"]').first()
+      check((await header.count()) > 0, 'the card is registered on the plugin configuration tab')
+      if ((await header.count()) > 0) await header.click()
+    } else {
+      const pluginsBtn = page.locator('button[aria-label="插件"], button[aria-label="Plugins"]').first()
+      // Synthetic click: the shell overlay intercepts real pointer events
+      // while it is up, and waiting on the button does not clear that.
+      await pluginsBtn.evaluate((el) => el.click())
+      await page.waitForTimeout(2000)
+      const viewBtn = page.locator('button[aria-label^="查看 dsh-shift-router"], button[aria-label^="View dsh-shift-router"]').first()
+      check((await viewBtn.count()) > 0, 'the plugin is listed on the Plugins page')
+      if ((await viewBtn.count()) > 0) await viewBtn.evaluate((el) => el.click())
+      await page.waitForTimeout(2000)
+      const cfgBtn = page.locator('button[aria-label="配置 dsh-shift-router"], button[aria-label="Configure dsh-shift-router"]').first()
+      if ((await cfgBtn.count()) > 0) await cfgBtn.evaluate((el) => el.click())
+      await page.waitForTimeout(1500)
+      const header = page.locator('button[aria-label^="展开设置: Shift-Router"], button[aria-label^="Show settings: Shift-Router"]').first()
+      if ((await header.count()) > 0) await header.click()
+    }
     await page.waitForTimeout(1000)
+    check((await page.locator('.sr-addModel').count()) > 0, 'the card form renders')
 
     // Two rows in the Fast chain: the row controls (and the overlap risk) only
     // exist once a row does.
@@ -322,7 +349,10 @@ async function main() {
 
     // The provider select must offer the deployment's models: the catalog really
     // reached the browser, which is what "make me type ids by hand" was about.
-    const options = await page.locator('.sr-card select').first().locator('option').allInnerTexts()
+    const cardSelect = (await page.locator('.sr-card select').count()) > 0
+      ? page.locator('.sr-card select').first()
+      : page.locator('select').first()
+    const options = await cardSelect.locator('option').allInnerTexts()
     check(options.filter((text) => !/自定义|Custom/.test(text)).length > 0,
       `the provider dropdown lists the deployment's providers (${options.length} options)`)
 

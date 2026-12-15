@@ -22,6 +22,13 @@
       name: ./fake-adapter.mjs
     - id: shift-router-e2e-settings-probe
       name: ./settings-probe.mjs
+    # DSH 0.3.0 moved the Host model catalog from the session controller to
+    # the settings controller (upgrade guide v0.2.3-alpha.3/models-remote):
+    # its builder is private now, and the catalog is served by the
+    # `modelController` service this row mounts. The two services it needs —
+    # the LLM registry and the agent default model — are both in dsh-base.
+    - id: api-settings-controller
+      name: '@deepseek-ai/dsh-api-settings-controller'
 
 # `- id:` (no `insert`) targets the row the bundle patch already added and
 # replaces its `config` wholesale — so every key the router needs is restated

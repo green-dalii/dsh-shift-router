@@ -1,6 +1,22 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
+// DSH 0.3.0 turned the Client packages into `immediately` dynamic plugin
+// packages: the package root is an empty Host entry and the browser half lives
+// behind the `/client` subpath, whose built file is a browser bundle. A Node
+// suite that needs a VALUE from one of them (the real `SlotCore`) therefore
+// resolves the subpath to the package's TypeScript source, which is
+// browser-free. Upstream's own migration note prescribes exactly this.
+const uiSlotsClient = fileURLToPath(
+  new URL('./node_modules/@deepseek-ai/dsh-client-ui-slots/src/client/index.ts', import.meta.url),
+)
+
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@deepseek-ai/dsh-client-ui-slots/client': uiSlotsClient,
+    },
+  },
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',

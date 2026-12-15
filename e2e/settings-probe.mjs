@@ -66,6 +66,32 @@ const OUT = process.env.SHIFT_ROUTER_E2E_PROBE_OUT ?? '/tmp/dsh-settings-probe.j
  * Set `SHIFT_ROUTER_E2E_PROBE_OUT` to change the result file location.
  */
 
+/**
+ * Read the Host's model catalog — the one the card's dropdowns come from.
+ *
+ * The owner moved. DSH 0.3.0 moved the catalog from the session controller to
+ * the settings controller, made its builder private, and exposes it through the
+ * `modelController` service instead; up to 0.2.2 the session controller
+ * exported the builder itself. The probe asks the service first and falls back
+ * to the builder, so one probe covers both generations.
+ *
+ * @param ctx - the Host context.
+ * @returns the Host catalog.
+ */
+async function readHostCatalog(ctx) {
+  const controller = ctx.get('modelController')
+  if (controller !== undefined && typeof controller.catalog === 'function') {
+    return await controller.catalog()
+  }
+  const { buildModelCatalog } = await import('@deepseek-ai/dsh-api-session-controller')
+  // The builder defaults this argument to `ctx.agentDefaultModel`, a
+  // service this probe does not inject (reading it undeclared is the trap
+  // that once aborted a boot). Pass the deployment's selection when it is
+  // present; the fixture's own Smart route is only echoed into `default`.
+  const defaults = ctx.get('agentDefaultModel')?.currentSelection?.()
+  return await buildModelCatalog(ctx, defaults ?? { provider: 'fake', model: 'fake-smart' })
+}
+
 export async function apply(ctx) {
   const result = { ok: false, detail: '', models: [], failures: [], served: false, tiers: [] }
   try {
@@ -96,13 +122,7 @@ export async function apply(ctx) {
       // the configured routes, so an empty catalog is caught here rather than by
       // a user staring at an empty select (ALIGNMENT §R7).
       try {
-        const { buildModelCatalog } = await import('@deepseek-ai/dsh-api-session-controller')
-        // The builder defaults this argument to `ctx.agentDefaultModel`, a
-        // service this probe does not inject (reading it undeclared is the trap
-        // that once aborted a boot). Pass the deployment's selection when it is
-        // present; the fixture's own Smart route is only echoed into `default`.
-        const defaults = ctx.get('agentDefaultModel')?.currentSelection?.()
-        const catalog = await buildModelCatalog(ctx, defaults ?? { provider: 'fake', model: 'fake-smart' })
+        const catalog = await readHostCatalog(ctx)
         result.models = catalog.groups.flatMap((group) =>
           group.models.map((model) => `${group.id}/${model.id}`),
         )

@@ -27,7 +27,7 @@
 
 import { useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import type { InjectFace, PropsLocale, Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import {
   ADVANCED_SECTION,
@@ -612,7 +612,7 @@ export function ShiftRouterCard(props: ShiftRouterCardProps): ReactNode {
         <p style={readOnly}>{t('settingsUnavailableBody')}</p>
       </>
     )
-    if (view === 'page') return <div style={{ ...card, background: 'transparent' }}>{notice}</div>
+    if (view === 'page') return <div className="sr-card" style={{ ...card, background: 'transparent' }}>{notice}</div>
     return (
       <li style={card}>
         <div style={header} className="sr-header">
@@ -762,7 +762,7 @@ export function ShiftRouterCard(props: ShiftRouterCardProps): ReactNode {
   if (view === 'page') {
     // The Plugins page drew the title, icon, and crumb; only the form goes
     // here, on a transparent frame so the fields sit on the page surface.
-    return <div style={{ ...card, background: 'transparent' }}>{bodyNode}</div>
+    return <div className="sr-card" style={{ ...card, background: 'transparent' }}>{bodyNode}</div>
   }
 
   return (
