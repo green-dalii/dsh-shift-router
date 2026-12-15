@@ -1,0 +1,85 @@
+name: upstream-watch
+
+# dsh-shift-router — watch the upstream harness for a generation this plugin has
+# never seen.
+#
+# The compatibility gate is a FLOOR, not a ceiling (SPEC §12.1.1): the plugin
+# loads on every DSH generation from 0.2.0-rc.2 on, so an upstream release can
+# no longer break a user by refusing the bundle. That trade needs a second
+# half: a generation that removes a surface this plugin uses must be NOTICED,
+# not discovered by a user. This job is that notice.
+#
+# It resolves the newest published `@deepseek-ai/dsh` and asks the upstream
+# evaluator whether the plugin is compatible with it. The evaluator is the same
+# one the host itself uses, so the answer is the host's answer, not a guess.
+# A generation the plugin was not audited against still passes (the gate is a
+# floor), so the job ALSO reports the resolved version: a version newer than
+# the one in `package.json`'s devDependencies is the signal that a new
+# generation exists and wants an audit.
+name: upstream-watch
+
+on:
+  schedule:
+    # Daily, off the hour: the harness ships prereleases, and a prerelease is
+    # exactly the generation a user is most likely to run.
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: upstream harness generation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+
+      - name: resolve the newest published harness version
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(npm view @deepseek-ai/dsh version --registry=https://registry.npmjs.org/)"
+          echo "Latest published @deepseek-ai/dsh: $latest"
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: ask the upstream evaluator whether the plugin fits it
+        shell: bash
+        env:
+          UPSTREAM_VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          node --input-type=module -e "
+          import { readFileSync } from 'node:fs'
+          import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
+          const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
+          const issue = evaluatePluginCompatibility(manifest, {}, process.env.UPSTREAM_VERSION)
+          if (issue !== undefined) {
+            console.error('INCOMPATIBLE with dsh ' + issue.runtimeVersion + ': ' + JSON.stringify(issue.requirements))
+            process.exit(1)
+          }
+          console.log('Compatible with dsh ' + process.env.UPSTREAM_VERSION)
+          "
+
+      - name: report whether this generation is newer than the audited one
+        shell: bash
+        env:
+          UPSTREAM_VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          audited="$(node -p "require('./package.json').devDependencies['@deepseek-ai/dsh-app-boot'].replace(/^[^0-9]*/, '')")"
+          echo "Audited harness generation: $audited"
+          echo "Latest published harness:    $UPSTREAM_VERSION"
+          if [ "$UPSTREAM_VERSION" != "$audited" ]; then
+            echo "::notice title=New DSH generation::The newest published harness ($UPSTREAM_VERSION) is not the audited one ($audited). The plugin loads on it anyway (the gate is a floor); auditing it is what keeps the card and the routing contract current."
+          fi
