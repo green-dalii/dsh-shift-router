@@ -66,7 +66,7 @@ is nothing to authorize.
 
 ```sh
 npm pack      # or download the release tarball
-dsh plugin --profile web add ./dsh-shift-router-0.9.0.tgz
+dsh plugin --profile web add ./dsh-shift-router-0.9.1.tgz
 ```
 
 Prebuilt as well, and the option to reach for when a registry is not available.
@@ -74,7 +74,7 @@ Prebuilt as well, and the option to reach for when a registry is not available.
 ### From git
 
 ```sh
-dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.9.0
+dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.9.1
 ```
 
 A git install fetches **source, not artifacts**, so the package's `prepare`
@@ -88,7 +88,7 @@ allowBuilds:
 ```
 
 > This authorizes the package's code to execute on your machine at install time,
-> outside the agent sandbox. Pin a tag or commit (`…#v0.9.0`, `…#<sha>`) so a
+> outside the agent sandbox. Pin a tag or commit (`…#v0.9.1`, `…#<sha>`) so a
 > later push cannot change what you actually run.
 
 ### From a local checkout (development)

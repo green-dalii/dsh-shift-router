@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-15
+
 Baseline: **the DSH compatibility gate becomes a floor, not a ceiling, and DSH
 0.3.0-rc.2 becomes the audited baseline.** The plugin no longer needs a new
 release for every upstream harness release (ALIGNMENT §R19, SPEC §12.1.1). No
@@ -324,6 +326,8 @@ whose carrier is older than the library it needs.
   order that keeps them is in ALIGNMENT §R15.10.
 
 ## [Unreleased]
+
+## [0.9.1] - 2026-12-15
 
 ## [0.7.3] - 2026-10-06
 
