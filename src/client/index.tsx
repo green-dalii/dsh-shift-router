@@ -39,11 +39,11 @@ import type {} from './legacy-slot.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { ShiftRouterCardController } from './controller.js'
 import { SettingsScopeBinding } from './scope-binding.js'
-import { CATALOG_REFRESH_EVENTS, type ModelCatalogRemote } from './model-catalog.js'
+import { CATALOG_REFRESH_EVENTS, modelCatalogRemoteOf } from './model-catalog.js'
 import { ShiftRouterCard } from './ShiftRouterCard.js'
 import { en, zh, type ShiftRouterCardKey } from './locales.js'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   // Neither slot is re-declared here: `plugins.row.config` and
   // `plugins.bundle.config` belong to `dsh-client-ui-plugin-manager` and
   // `settings.plugin.item` to `legacy-slot.ts`, and both are imported above.
@@ -101,16 +101,28 @@ export function apply(ctx: Context): void {
   // `/model` selector reads (SPEC §12.2). It is read reactively: a composition
   // that provides `remote` after this plugin loads still gets dropdowns, and one
   // that never does keeps a card that says why instead of failing to mount.
-  ctx.inject(['remote', 'remote.session'], (rctx) => {
-    const remote: ModelCatalogRemote = rctx.remote
-    controller.attachCatalog(remote)
+  // Each catalog namespace is injected separately: reading a namespace that
+  // was not injected THROWS in Cordis, so one inject on the session face can
+  // never reach the 0.3.0 models face (and vice versa). Whichever namespace
+  // this host mounts attaches the catalog; the probe prefers models, so a
+  // later callback from the other inject cannot downgrade the face.
+  let catalogWired = false
+  const wireCatalog = (rctx: Context): void => {
+    // The catalog remote moved namespace and method name in DSH 0.3.0; the
+    // narrowing asks this host which face it has instead of assuming one.
+    const face = modelCatalogRemoteOf(rctx.remote)
+    if (face !== undefined) controller.attachCatalog(face)
+    if (catalogWired) return
+    catalogWired = true
     for (const event of CATALOG_REFRESH_EVENTS) {
       rctx.effect(
         () => rctx.remote.$on(event, () => void controller.refreshCatalog()),
         `shift-router: reload models on ${event}`,
       )
     }
-  })
+  }
+  ctx.inject(['remote', 'remote.models'], wireCatalog)
+  ctx.inject(['remote', 'remote.session'], wireCatalog)
   // A reconnect is a new Host generation: the previous catalog is not evidence
   // about this one.
   ctx.on('connection/reset', () => void controller.refreshCatalog())

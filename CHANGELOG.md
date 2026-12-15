@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Baseline: **the DSH compatibility gate becomes a floor, not a ceiling, and DSH
+0.3.0-rc.2 becomes the audited baseline.** The plugin no longer needs a new
+release for every upstream harness release (ALIGNMENT §R19, SPEC §12.1.1). No
+configuration migration is required.
+
+### Changed
+
+- **`engines.dsh` is `>=0.2.0-rc.2`** — a floor with no ceiling. The old range
+  `>=0.2.0-rc.2 <0.2.3-0` fenced off every generation that had not been audited,
+  and DSH 0.3.0 refused the plugin at every profile boot and at every
+  `dsh plugin install`. The declaration is now the property it should have
+  been: **every generation from the floor on is admitted**, so an upstream
+  release no longer needs a plugin release.
+- **The compatibility gate asserts a property, not a list.**
+  `tests/engines-dsh-compat.test.ts` now checks that every runtime from the
+  floor on is admitted — including versions not yet published — and that only
+  the pre-0.2.0 shells are rejected. A future DSH release needs no edit here.
+- **`@deepseek-ai/dsh-llm` peer range is `>=0.1.5-rc.2`** — the `<0.3.0`
+  ceiling made pnpm resolve a 0.2.x copy next to a 0.3.0 host.
+- **The card probes the host's model-catalog remote instead of assuming one.**
+  DSH 0.3.0 moved the catalog from the `session` namespace to `models` and
+  renamed the call (`session.modelCatalog()` → `models.catalog()`); the
+  response envelope is unchanged, so one artifact serves both generations.
+  A host that offers neither call degrades the card to a stated reason instead
+  of rendering empty dropdowns.
+- **Client packages are imported through their `/client` subpath**, as DSH
+  0.3.0 requires: the package root is now an empty Host entry and the browser
+  half lives behind `/client`.
+- **Development baseline is DSH 0.3.0-rc.2**: every `@deepseek-ai` devDependency,
+  the lockfile, and the CI e2e harness pin move to that generation.
+
+### Added
+
+- **A CI watch job** (`.github/workflows/upstream-watch.yml`) resolves the
+  latest published `@deepseek-ai/dsh` and runs the capability gate against it,
+  so an un-audited harness generation is noticed by CI instead of by a user.
+
+### Fixed
+
+- **The plugin installs and routes on DSH 0.3.0-rc.2.** Before this release it
+  was refused at install time on every 0.3.x host; `npm run test:e2e` against
+  0.3.0-rc.2 reproduced the refusal and now passes.
+
 ## [0.9.0] - 2026-12-08
 
 Baseline: **the DSH ceiling moves from `<0.2.2-alpha.2` to `<0.2.3-0`**. The

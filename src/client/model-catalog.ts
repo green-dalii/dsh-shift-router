@@ -2,11 +2,18 @@
  * dsh-shift-router — client-side model catalog
  *
  * The card's provider/model controls are fed by the **Host generation's model
- * catalog**: `ctx.remote.session.modelCatalog()`, the same remote the `/model`
- * selector reads (`dsh-api-session-controller`'s `buildModelCatalog()` over the
- * live LLM registry). Nothing here invents, caches or hardcodes a list — a wrong
- * source fails silently, because the only symptom is that a dropdown becomes a
- * text box (ALIGNMENT.md §R7).
+ * catalog**: the same remote the `/model` selector reads. Nothing here invents,
+ * caches or hardcodes a list — a wrong source fails silently, because the only
+ * symptom is that a dropdown becomes a text box (ALIGNMENT.md §R7).
+ *
+ * The remote moved, the envelope did not. DSH 0.3.0 moved the catalog out of
+ * the `session` namespace into `models` and renamed the method
+ * (`session.modelCatalog()` → `models.catalog()`); the response shape and its
+ * `ok`/`error` envelope are identical, and the type moved with it
+ * (`@deepseek-ai/dsh-api-session-controller/types` →
+ * `@deepseek-ai/dsh-api-settings-controller/types`). One artifact therefore
+ * serves both generations: the loader asks the host which call it has, and
+ * degrades to `CATALOG_UNAVAILABLE` when the host has neither (SPEC §12.1).
  *
  * The module is pure apart from the one awaited call: the mapping from the wire
  * shape is testable against real response envelopes (provider groups,
@@ -14,7 +21,7 @@
  */
 
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
-import type { ModelCatalog as HostModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog as HostModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 
 /** One selectable provider or model. */
 export interface CatalogEntry {
@@ -67,9 +74,81 @@ type RemoteResult<T> = { ok: true; value: T } | { ok: false; error: { code: stri
  * typed so the bundle value-imports nothing and a test needs no client runtime.
  */
 export interface ModelCatalogRemote {
-  session: {
+  /** DSH 0.3.0 on: the settings controller's `models` namespace. */
+  models?: {
+    catalog(): Promise<RemoteResult<HostModelCatalog>>
+  }
+  /** Up to DSH 0.2.2: the session controller's `session` namespace. */
+  session?: {
     modelCatalog(): Promise<RemoteResult<HostModelCatalog>>
   }
+}
+
+/**
+ * Narrow a client remote to the catalog face this plugin can use.
+ *
+ * The host's remote is a generated union of namespaces, and this plugin needs
+ * one method out of one of two of them. The narrowing is a RUNTIME check, not a
+ * cast: a namespace that does not carry the expected method is dropped, so the
+ * face the loader receives names only calls that exist. A host that carries
+ * neither yields `undefined`, and the card says so (SPEC §12.2).
+ *
+ * @param remote - the client remote, or anything else; the probe is total.
+ * @returns the catalog face, or `undefined` when this host offers no catalog.
+ */
+export function modelCatalogRemoteOf(remote: unknown): ModelCatalogRemote | undefined {
+  const models = readNamespaceCall(remote, 'models', 'catalog')
+  if (models !== undefined) {
+    return { models: { catalog: models.call } }
+  }
+  const session = readNamespaceCall(remote, 'session', 'modelCatalog')
+  if (session !== undefined) {
+    return { session: { modelCatalog: session.call } }
+  }
+  return undefined
+}
+
+/**
+ * Read one namespace catalog call, or undefined.
+ *
+ * Each access is guarded separately: on a host where that namespace service
+ * was not injected, reading it THROWS (Cordis: cannot get property without
+ * inject) rather than returning undefined, and that must not stop the probe
+ * from trying the other namespace.
+ *
+ * @param remote - the client remote, or anything else; the probe is total.
+ * @param namespace - the namespace to read.
+ * @param method - the catalog method that namespace carries.
+ * @returns the call bound to its namespace, or undefined.
+ */
+function readNamespaceCall(
+  remote: unknown,
+  namespace: string,
+  method: string,
+): { call: () => Promise<RemoteResult<HostModelCatalog>> } | undefined {
+  try {
+    const holder = (remote as Record<string, unknown> | null | undefined)?.[namespace] as
+      | Record<string, unknown>
+      | undefined
+    const fn = holder?.[method]
+    if (holder !== undefined && isCatalogCall(fn)) {
+      return { call: () => fn.call(holder) }
+    }
+  } catch {
+    // Not injected on this host: that namespace is not a face this host offers.
+  }
+  return undefined
+}
+
+/**
+ * Whether a value is the catalog call this plugin can invoke.
+ * @param value - the candidate.
+ * @returns true when the value is callable.
+ */
+function isCatalogCall(
+  value: unknown,
+): value is () => Promise<RemoteResult<HostModelCatalog>> {
+  return typeof value === 'function'
 }
 
 /**
@@ -105,17 +184,46 @@ export function mapHostCatalog(host: HostModelCatalog): ModelCatalog {
 }
 
 /**
+ * Pick the catalog call this host offers.
+ *
+ * The probe reads STRUCTURE, never a version string: a host that carries the
+ * `models` namespace answers there, a host that still carries the `session`
+ * one answers there, and a host that carries neither has no catalog to read.
+ *
+ * @param remote - the client remote.
+ * @returns the catalog call, or `undefined` when this host offers none.
+ */
+export function catalogReader(
+  remote: ModelCatalogRemote,
+): (() => Promise<RemoteResult<HostModelCatalog>>) | undefined {
+  const models = remote.models
+  if (models !== undefined && typeof models.catalog === 'function') {
+    return () => models.catalog()
+  }
+  const session = remote.session
+  if (session !== undefined && typeof session.modelCatalog === 'function') {
+    return () => session.modelCatalog()
+  }
+  return undefined
+}
+
+/**
  * Read the deployment's model catalog.
  *
- * Any failure — the remote's own `ok:false` envelope or a thrown transport error
- * — degrades to `failed` with the reason attached, so the card can say why its
- * dropdowns are unavailable instead of rendering empty controls.
- * @param remote - the client remote carrying the `session` namespace.
+ * Any failure — the remote's own `ok:false` envelope, a thrown transport error,
+ * or a host that offers no catalog call at all — degrades to `failed` with the
+ * reason attached, so the card can say why its dropdowns are unavailable instead
+ * of rendering empty controls.
+ * @param remote - the client remote.
  * @returns the catalog snapshot.
  */
 export async function loadModelCatalog(remote: ModelCatalogRemote): Promise<ModelCatalog> {
+  const read = catalogReader(remote)
+  if (read === undefined) {
+    return { ...EMPTY_CATALOG, status: 'failed', error: CATALOG_UNAVAILABLE }
+  }
   try {
-    const response = await remote.session.modelCatalog()
+    const response = await read()
     if (!response.ok) {
       return {
         ...EMPTY_CATALOG,

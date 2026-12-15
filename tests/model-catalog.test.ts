@@ -13,8 +13,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   CATALOG_REFRESH_EVENTS,
+  CATALOG_UNAVAILABLE,
   loadModelCatalog,
   mapHostCatalog,
+  modelCatalogRemoteOf,
   type ModelCatalogRemote,
 } from '../src/client/model-catalog.js'
 
@@ -134,5 +136,89 @@ describe('loadModelCatalog', () => {
       'settings/document-updated',
       'credentials/reference-updated',
     ])
+  })
+})
+
+describe('modelCatalogRemoteOf (the host capability probe)', () => {
+  const value = hostCatalog({ groups: [{ id: 'p', name: 'P', models: [{ id: 'm', name: 'M' }] }] })
+
+  it('takes the 0.3.0 face: the settings controller models namespace', () => {
+    const face = modelCatalogRemoteOf({
+      models: { catalog: async () => ({ ok: true as const, value }) },
+    })
+    expect(face?.models).toBeDefined()
+    expect(face?.session).toBeUndefined()
+  })
+
+  it('takes the 0.2.x face: the session controller session namespace', () => {
+    const face = modelCatalogRemoteOf({
+      session: { modelCatalog: async () => ({ ok: true as const, value }) },
+    })
+    expect(face?.session).toBeDefined()
+    expect(face?.models).toBeUndefined()
+  })
+
+  it('prefers the newer face when a host carries both', () => {
+    const face = modelCatalogRemoteOf({
+      models: { catalog: async () => ({ ok: true as const, value }) },
+      session: { modelCatalog: async () => ({ ok: true as const, value }) },
+    })
+    expect(face?.models).toBeDefined()
+    expect(face?.session).toBeUndefined()
+  })
+
+  it('ignores a namespace that does not carry the method', () => {
+    // A 0.3.0 host still HAS a session namespace; it just no longer carries
+    // the catalog call there. Reading it would be a type error and a silent
+    // empty dropdown at runtime, so the probe must not settle for it.
+    const face = modelCatalogRemoteOf({
+      models: {},
+      session: { modelCatalog: async () => ({ ok: true as const, value }) },
+    })
+    expect(face?.session).toBeDefined()
+    expect(face?.models).toBeUndefined()
+  })
+
+  it('reports no face when the host carries neither call', () => {
+    expect(modelCatalogRemoteOf({ models: {}, session: {} })).toBeUndefined()
+    expect(modelCatalogRemoteOf(undefined)).toBeUndefined()
+    expect(modelCatalogRemoteOf({})).toBeUndefined()
+  })
+
+  it('reads the catalog through whichever face the host has', async () => {
+    const face = modelCatalogRemoteOf({
+      models: { catalog: async () => ({ ok: true as const, value }) },
+    })
+    expect(face).toBeDefined()
+    const catalog = await loadModelCatalog(face!)
+    expect(catalog.status).toBe('ready')
+    expect(catalog.providers).toEqual([{ id: 'p', name: 'P' }])
+  })
+
+  it('degrades to CATALOG_UNAVAILABLE when the host has no catalog call', async () => {
+    const face = modelCatalogRemoteOf({ models: {}, session: {} })
+    expect(face).toBeUndefined()
+    const catalog = await loadModelCatalog(face ?? {})
+    expect(catalog.status).toBe('failed')
+    expect(catalog.error).toBe(CATALOG_UNAVAILABLE)
+  })
+
+  it('survives a namespace whose access throws (not injected)', () => {
+    // Cordis throws when a namespace service was not injected into this
+    // fiber. The probe must treat that as absence, not propagate it.
+    const hostile: Record<string, unknown> = {}
+    Object.defineProperty(hostile, 'models', { get() { throw new Error('cannot get property without inject') } })
+    Object.defineProperty(hostile, 'session', { get() { throw new Error('cannot get property without inject') } })
+    expect(modelCatalogRemoteOf(hostile)).toBeUndefined()
+  })
+
+  it('falls back to the session face when models access throws', () => {
+    const remote: Record<string, unknown> = {
+      session: { modelCatalog: async () => ({ ok: true as const, value }) },
+    }
+    Object.defineProperty(remote, 'models', { get() { throw new Error('cannot get property without inject') } })
+    const face = modelCatalogRemoteOf(remote)
+    expect(face?.session).toBeDefined()
+    expect(face?.models).toBeUndefined()
   })
 })

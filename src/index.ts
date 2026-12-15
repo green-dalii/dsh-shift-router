@@ -58,6 +58,7 @@ import { Config, deepMergeConfig, migrateLegacyOrchestrationDefaults } from './c
 import type { ShiftRouterConfig, RouterState, Tier, ResolvedModel, JudgeResult } from './types.js'
 import { DEFAULT_CONFIG, TIERS } from './types.js'
 import { findBestModelForTier, tierLabel } from './tier.js'
+import { toolAvailable } from './tool-probe.js'
 import {
   canPreset,
   detectCarrier,
@@ -843,7 +844,7 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // evidence — upstream v1.9.0's 43/164 defect). A blocking delegate tool is
     // the third precondition, because the Harness `subagent` tool returns before
     // the worker result exists (SPEC §7.1, §7.6).
-    const delegateAvailable = ctx.tools.get(DELEGATE_TOOL) !== undefined
+    const delegateAvailable = toolAvailable(ctx.tools, DELEGATE_TOOL)
     // SPEC §7.1 condition 4 promises the CTO prompt never lands on a non-Smart
     // RUN. That gate was written against `decisionTier`, which is what the Judge
     // decided — and on a `request` carrier that is also what runs, because the
@@ -1207,7 +1208,7 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     if (!state?.orchestration.active) return next()
     const cfg = getConfig()
     if (!cfg.enabled || cfg.routing.mode !== 'auto') return next()
-    if (ctx.tools.get(DELEGATE_TOOL) !== undefined) {
+    if (toolAvailable(ctx.tools, DELEGATE_TOOL)) {
       // `subagent` returns before the worker finishes; accepting it here would
       // bypass the accounting the delegate tool exists for.
       return {
@@ -1290,7 +1291,7 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
     // ── Worker usage → the delegating task's ledger (C3) ────────────────
     // Upstream read a worker's cost off the subagent tool result; DSH reports
     // the child's own usage on ITS session events, and `dsh-subagent` stamps
-    // `header.parentSession` (`childSessionMeta`), so attribution is exact
+    // `header.parentSession`, so attribution is exact
     // rather than inferred. A worker is one ledger row, accumulated across all
     // of its messages.
     if (session.header.origin === 'subagent') {
@@ -1465,7 +1466,7 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
       const state = stateFor(agent)
       if (state) clearManualOverride(state)
     },
-    subagentAvailable: () => ctx.tools.get(SUBAGENT_TOOL) !== undefined,
+    subagentAvailable: () => toolAvailable(ctx.tools, SUBAGENT_TOOL),
     workerModelSelection: () => readWorkerModelSelection(ctx),
     authorizeWorkerRoutes: async (enabled) => {
       // The settings provider is namespace-agnostic: `get`/`update` take the
@@ -1632,7 +1633,7 @@ export function apply(ctx: Context, rawConfig?: ProvidedConfig): void {
   })
 
   ctx.inject(['subagents'], (sctx) => {
-    if (ctx.tools.get(DELEGATE_TOOL) !== undefined) {
+    if (toolAvailable(ctx.tools, DELEGATE_TOOL)) {
       ctx.logger.warn(
         '[shift-router] another plugin already registers "%s" — orchestration stays off',
         DELEGATE_TOOL,
