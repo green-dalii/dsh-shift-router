@@ -1,5 +1,3 @@
-name: upstream-watch
-
 # dsh-shift-router — watch the upstream harness for a generation this plugin has
 # never seen.
 #
