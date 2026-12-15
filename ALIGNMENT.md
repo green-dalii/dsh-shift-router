@@ -1697,6 +1697,100 @@ attempt 6      routerRan = true  action = undefined
 用同一个 `decision.selection` 播种（`{ ...controls, ...selection }`），重提的路由与冻结值相等，
 guard 沉默。真实理由是"重试只能重打同一个失败模型"。
 
+## R19 轮 — DSH 0.3.0 对齐与「兼容门禁」改形（2026-12-15）
+
+### R19.1 兼容门禁写死了上限，上游一更新插件就死（已修）
+
+**现象**：维护者桌面版升级到 DSH `0.3.0-rc.2` 后，插件在**装载期**被拒，不是运行期崩溃：
+
+```
+dsh: installation rejected: Plugin dsh-shift-router@0.9.0 is incompatible with
+dsh 0.3.0-rc.2: requirements {"engines.dsh":">=0.2.0-rc.2 <0.2.3-0"}.
+```
+
+`npm run test:e2e` 在 DSH 0.3.0-rc.2 上原样复现了同一句话。
+
+**根因**：`engines.dsh` 的上界 `<0.2.3-0` 是一道「只放行已审计代」的栅栏（R15.11 建，
+v0.9.0 抬到 0.2.2）。栅栏随每一代 DSH 上移，而**没有跟上**上游 0.3.0 的发布。
+
+**这道栅栏为什么不该留在 manifest 里**（逐条实测）：
+
+- 判定逻辑在 `dsh-app-boot/src/plugin-compatibility.ts` 第 51-53 行：
+  `semver.satisfies(runtimeVersion, range, { includePrerelease: true })`；第 57-61 行
+  规定 `engines.dsh` 存在即**独占决策**，`peerDependencies` 完全不参与。
+- `engines.dsh` **可选**：官方 `dsh-version.md` 写明「A plugin without either declaration
+  loads on any version」；实测无 `engines.dsh` 且无 DSH peer 时任何版本都放行。
+- DSH 自家的 **392 个第一方包里 0 个**声明 `engines.dsh`（226 个改用
+  `peerDependencies` 的同代精确版本，而那些包从不走装载门禁）。
+- 栅栏的收益是「在装载期拦下未审计的宿主」，代价是「每次上游发布都要人工抬一次」。
+  这道栅栏已经**过期一次**，过期的方式正是用户报障。
+
+**决策**：`engines.dsh` 改为**下界** `">=0.2.0-rc.2"`。下界保留，因为 0.2.0-rc.2 是
+第一个带 `plugins.row.config` 面的代，更早的壳没有这个插件用过的面。
+
+**同时暴露的第二道栅栏**：`peerDependencies` 的 `@deepseek-ai/dsh-llm` 上界 `<0.3.0`
+会让 pnpm 在宿主是 0.3.0 时解析出 **0.2.x 的副本**（副本分裂，且 npm 默认的
+`includePrerelease: false` 让 `0.3.0-rc.2` 不满足 `<0.3.0`）。上界一并去掉。
+
+**门禁从「枚举」改成「性质」**：`tests/engines-dsh-compat.test.ts` 原来断言
+`0.3.0` **必须被拒**，所以绿灯并不代表线上能用。现在断言的是性质——
+「从下界起的每一代都放行」——于是上游再发一代，这个文件**不需要改**。
+
+### R19.2 DSH 0.3.0 真正改掉的表面（实测）
+
+| 表面 | 0.2.2 | 0.3.0-rc.2 | 插件的处理 |
+|---|---|---|---|
+| Host 模型目录 | `remote.session.modelCatalog()` | `remote.models.catalog()`，类型改到 `@deepseek-ai/dsh-api-settings-controller/types` | `modelCatalogRemoteOf()` 探测两个命名空间，响应包络（`ok`/`error`）**未变** |
+| Client 包 | 包根即浏览器 ESM | 包根是空 Host 入口，浏览器半边在 `/client` 子路径 | 全部改用 `<包名>/client`；Node 侧测试经 vitest alias 解析到包的 TS 源 |
+| `@deepseek-ai/dsh-client-store` | npm 包存在 | npm 包**仍存在**（0.3.0-rc.2），但桌面 ASAR 的运行时树里没有它，浏览器模块表仍提供它 | 依赖不变 |
+| React | 18.3 | 19.3 | 插件只用 `useState` / `CSSProperties` / `ReactNode`，源码里没有 React 18 已移除的任何 API |
+| `ctx.llm` / `ctx.tools` / `ctx.agents` / `agent/*` waterfall | — | **未变** | 逐项实测，无需改动 |
+
+**一处自我更正**：上一轮排查报告称「`@deepseek-ai/dsh-client-store` 在 0.3.0 已下线」，
+那是**桌面 ASAR 运行时树**的事实，不是 npm 的事实——`dsh-client-store@0.3.0-rc.2` 在
+registry 上发布，`createSnapshotStore` 签名未变。插件因此不需要内联 store。
+
+**e2e 探针也迁了**：它读 Host 目录的方式与卡片相同（同一个 remote），因此同样要处理
+命名空间搬家；headless profile 里没有挂 `dsh-api-settings-controller`，按上游升级指南
+`v0.2.3-alpha.3/models-remote` 的要求，在 e2e overlay 里补挂该行（它需要的 LLM 注册表
+与 Agent 默认模型服务都在 `dsh-base` 里）。
+
+### R19.3 审计栅栏从 manifest 搬到 CI
+
+下界之上，**未审计的新一代 DSH** 由 CI 发现，而不是由用户发现：新增
+`.github/workflows/upstream-watch.yml`，定时解析上游最新 `@deepseek-ai/dsh` 版本，
+用它跑一遍能力门禁，红了就提醒维护者。这道栅栏因此还在，只是守在了它该守的地方。
+
+**残余风险**：开放下界意味着「上游某代移除了本插件用到的面」时，插件会被**装上**，
+然后在那个面上降级（本插件的既有降级路径：卡片说明原因、手填取值），而不是被拒。
+核心路径（`ctx.llm`、`agent/*` waterfall、`ctx.tools`、`ctx.agents`）在 0.2→0.3 实测
+全部稳定，所以这个交换对本插件划算。若将来核心面被移除，症状会是「路由不生效」，
+而 `/router status` 的能力报告会让它可诊断。
+
+### R19.4 skill 复查与浏览器实测发现（2026-12-15）
+
+按 `dsh-plugin-dev-skill` v0.12.0（本地与远端 tag 一致）复查 0.3.0 破坏性变更对照表（12d）：
+插件源码中不存在 `ctx.agentLoop.createAgent/resume/createFromData`、`agent-loop/config-start-failed`、
+`CONFIGURED_AGENT_IDENTITIES_KEY`、`sessionProjections` 检查点 API、`ArraySessionData`、`prepareContinuable`、
+`childSessionMeta`（仅注释，已删）、`dsh-client-ui-rewind`、`dsh-cua-bundle`、环境族包名与 `environment` 字段。
+仅有的两处 `clearTimeout` 都在单次调用的 `finally` 里（judge/audit 的每调用超时），不是插件生命周期资源，
+不违反铁律 2。工具可见性不使用已删的 `when`/`resolve()`：delegate 靠 `ctx.tools.register` 的作用域贡献进入步骤。
+
+**浏览器实测又抓到一处单测看不见的断裂**：卡片能渲染、注册能成功，但模型目录在 0.3.0 上静默降级。
+根因是访问未 inject 的命名空间服务会**抛错**而不是返回 undefined：`remote.models` 没有被 inject 时，
+读它抛 `cannot get property without inject`，探测吞掉后整份目录判为不存在。修法是每个命名空间单独 inject
+（两个 inject 都注册时以 probe 优先的 models 面为准）+ 探测对单命名空间访问失败做隔离 + 抛错访问的测试。
+教训与 R7 同形：换了命名空间没换行为的时刻，症状只有「下拉变文本框」，没有一行报错进日志。
+
+**外壳导航也变了**：0.3.0 把 Plugins 提为侧边栏一级入口，Settings 不再是前置；卡片在 bundle 页的
+「查看 -> 配置」后面；预览说明弹窗会拦截真实指针点击（按钮不吃合成点击，Escape 可关）。浏览器检查已改双形态
+导航，并挂 e2e 的 fake adapter 使目录断言继续有意义。page 视图根 div 补 `sr-card` 类钩子供布局门禁定位
+（行内样式优先于类规则，视觉无变化）。
+
+关于 07b §8.1 的 linked-checkout 建议（peer 路径而非 `engines.dsh`）：本插件取下界的理由是 registry 安装
+的门禁语义与「上游发版不需插件发版」目标一致；linked 场景靠开发基线与宿主同代对齐（都已是 0.3.0-rc.2），
+realpath 解析到的副本不再是旧代。
+
 ## 明确不对齐（附理由）
 
 规范清单只有一处：**SPEC §16**（每条附理由，含上游开发流程约束这类非产品行为）。本审计不再

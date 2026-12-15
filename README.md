@@ -15,10 +15,10 @@ the table in [ROADMAP.md § Upstream alignment](ROADMAP.md#upstream-alignment), 
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/dsh-shift-router?logo=npm)](https://www.npmjs.com/package/dsh-shift-router)
-[![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%86%92%200.2.2--rc.5-blue)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%86%92%200.3.0--rc.2-blue)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-green)](https://nodejs.org)
-[![Tests](https://img.shields.io/badge/tests-536%20passing-brightgreen)](#development)
-[![Coverage](https://img.shields.io/badge/coverage-84.59%25%20lines-green)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-550%20passing-brightgreen)](#development)
+[![Coverage](https://img.shields.io/badge/coverage-84.82%25%20lines-green)](.github/workflows/ci.yml)
 [![DSH plugin](https://img.shields.io/badge/dsh--plugin-✅-green)](https://github.com/topics/dsh-plugin)
 
 </div>
@@ -192,7 +192,7 @@ The package ships a browser-side (client) module that registers a **"Shift-Route
 
 - **Where (DSH 0.2.0-rc.2+)**: the sidebar **Plugins** page → the `dsh-shift-router` card → the `shift-router` row → its configure control. The full form also sits on the bundle's own page, so either route reaches it. The card registers into `plugins.row.config` (keyed `dsh-shift-router#shift-router`) and `plugins.bundle.config` (keyed `dsh-shift-router`), both declared by the official `dsh-client-ui-plugin-manager` (unchanged through 0.2.1-rc.2); the settings transport is `ctx.configForms`.
 - **Where (up to 0.1.5-rc.x)**: Settings → Built-in plugins → the configurable tab, where the card occupies the keyed `settings.plugin.item` cell (`key: 'shift-router'`) and the transport is `ctx.settingsScope`. Each generation declares exactly one of the three slots, so the registrations for the other generation stay inert.
-- **Supported DSH range**: `engines.dsh = ">=0.2.0-rc.2 <0.2.3-0"`. Since 0.2.1 that field alone decides compatibility (`engines.dsh` wins and `peerDependencies` no longer gate); the unit gate runs the upstream evaluator itself, see `tests/engines-dsh-compat.test.ts`.
+- **Supported DSH range**: `engines.dsh = ">=0.2.0-rc.2"` — a **floor, not a ceiling**. Since 0.2.1 that field alone decides compatibility (`engines.dsh` wins and `peerDependencies` no longer gate); the unit gate runs the upstream evaluator itself and asserts the **property** — every generation from the floor on is admitted — so a new DSH release needs no new plugin build, see `tests/engines-dsh-compat.test.ts`. The card adapts by probing what the host offers rather than matching a version, so an un-audited host degrades one control instead of refusing the whole plugin.
 - **Two model-selection carriers, one artifact.** DSH 0.2.0/0.2.1 let a plugin replace the wire model in `agent/request`; 0.2.2 snapshots a step's provider/model *before* `agent/pre-step` and rejects a later change. The plugin probes the agent's shape and uses whichever contract the host offers — no version check, no second build.
 - **What changes on 0.2.2+.** There the router has to write its choice through `agent.model.select()` before step preparation, and the only public point that early is the synchronous inbox insertion. So a **single-turn chat runs on the tier chosen before the prompt was read**; the Judge's verdict steers the *next* step. `/route-force` is still exact, and multi-step tool turns still get judged routing on every step after the first. `routing.initialTier` (default `smart`) sets that unjudged first turn. SPEC §2.3 states the full contract; ALIGNMENT §R18 records the diagnosis.
 - **Failover degrades on 0.2.2+.** A failed step is not retried on another model in the same step (its selection is already frozen); the failure is reported and the *next* step moves to a healthy model of the same tier (SPEC §8.5).

@@ -1054,24 +1054,37 @@ drafts regardless of which service arrived.
 
 #### 12.1.1 The `engines.dsh` declaration (normative)
 
-The bundle declares `engines.dsh = ">=0.2.0-rc.2 <0.2.3-0"`. Since the
+The bundle declares `engines.dsh = ">=0.2.0-rc.2"`. Since the
 `0.2.1` generation this field, when present, decides compatibility **alone** —
 the shipped evaluator (`@deepseek-ai/dsh-app-boot`
 `evaluatePluginCompatibility`) compares the range against the running version
 with `semver.satisfies(..., { includePrerelease: true })` and **ignores
 `peerDependencies`**; without the field the rule falls back to the peers.
 
-Consequence this contract depends on: under `includePrerelease: true`, a plain
-`<0.3.0` ceiling **admits** `0.3.0-rc.x` prereleases, so the ceiling names the
-first rejected prerelease instead. The admitted set (`0.2.0-rc.2`, `0.2.1-rc.1`,
-`0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-alpha.2`, `0.2.2-rc.2`, `0.2.2-rc.3`,
-`0.2.2-rc.5`) and the rejected set (`0.1.5-rc.2`, `0.2.3-alpha.1`, `0.3.0-rc.1`,
-`0.3.0`) are enforced by `tests/engines-dsh-compat.test.ts`, which calls the
-upstream evaluator itself — the declaration is load-bearing, not documentary.
+**The declaration is a FLOOR, not a ceiling.** The earlier range
+`>=0.2.0-rc.2 <0.2.3-0` fenced off every generation that had not been audited
+yet, and the fence was never moved when the harness moved on: DSH 0.3.0 refused
+the bundle at every profile boot and at every `dsh plugin install`, so an
+upstream release turned into a dead plugin (ALIGNMENT §R19). A ceiling that
+only moves one generation at a time is a maintenance debt with a date on it.
+The audit belongs in the audit, not in the manifest.
 
-**The ceiling is `<0.2.3–0`.** Both carriers are supported from one artifact
-(§2.2), so the 0.2.2 generation is admitted rather than fenced off. `–0`
-excludes every `0.2.3` prerelease, which is the first generation not audited.
+The floor itself stays, and it is not a formality: `0.2.0-rc.2` is the first
+generation that carries the `plugins.row.config` surface this card registers
+into, and the shells before it have surfaces the plugin never had. The admitted
+set (`0.2.0-rc.2` and **every** later generation, including ones not yet
+published) and the rejected set (`0.1.5-rc.2`, `0.2.0-rc.1`) are enforced by
+`tests/engines-dsh-compat.test.ts`, which calls the upstream evaluator itself
+and asserts the **property** — so a future harness release needs no edit to
+this contract. Auditing a new generation is the CI watch job's
+(`.github/workflows/upstream-watch.yml`) job, not this file's.
+
+**What replaces the ceiling as a safety net.** The plugin's behaviour on a
+host it has never seen is decided by CAPABILITY, not by a version number: the
+card probes the host's model-catalog remote and degrades to a stated reason
+when the host offers no catalog call (§12.2), and the model-selection carrier
+is probed the same way (§2.2). A generation that removes a surface this plugin
+uses therefore costs a degraded control, not a refused bundle.
 
 **Why 0.2.2 was previously excluded, and why that is now solvable
 (normative).** From `0.2.2-alpha.2` on, `@deepseek-ai/dsh-agent-loop` snapshots

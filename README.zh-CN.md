@@ -13,10 +13,10 @@
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/dsh-shift-router?logo=npm)](https://www.npmjs.com/package/dsh-shift-router)
-[![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%86%92%200.2.2--rc.5-blue)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%86%92%200.3.0--rc.2-blue)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-green)](https://nodejs.org)
-[![Tests](https://img.shields.io/badge/tests-536%20passing-brightgreen)](#开发)
-[![Coverage](https://img.shields.io/badge/coverage-84.59%25%20lines-green)](.github/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-550%20passing-brightgreen)](#开发)
+[![Coverage](https://img.shields.io/badge/coverage-84.82%25%20lines-green)](.github/workflows/ci.yml)
 [![DSH plugin](https://img.shields.io/badge/dsh--plugin-✅-green)](https://github.com/topics/dsh-plugin)
 
 </div>
@@ -173,7 +173,7 @@ Fast 与 Smart 模型（Fast 链默认同时充当裁判链）、什么样的模
 
 - **位置（DSH 0.2.0-rc.2 及以后）**：左侧栏 **「插件」** 页 → `dsh-shift-router` 卡片 → `shift-router` 行 → 该行的「配置」按钮。完整表单同时出现在 bundle 自己的页面上，两条路径都能到。卡片注册进 `plugins.row.config`（键 `dsh-shift-router#shift-router`）与 `plugins.bundle.config`（键 `dsh-shift-router`），两者都由官方 `dsh-client-ui-plugin-manager` 声明（0.2.1-rc.2 仍原样保留）；设置传输用 `ctx.configForms`。
 - **位置（≤ 0.1.5-rc.x）**：设置 → 内置插件 → 可配置页；卡片占用 keyed 的 `settings.plugin.item` 单元格（`key: 'shift-router'`），传输用 `ctx.settingsScope`。每一代只声明三个槽位里的一个，所以面向另一代的注册保持静止。
-- **支持的 DSH 范围**：`engines.dsh = ">=0.2.0-rc.2 <0.2.3-0"`。0.2.1 起**该字段单独决定兼容性**（上游 `evaluatePluginCompatibility`：`engines.dsh` 声明后 peer 不再参与门禁）；单元门禁直接调用上游评估器，见 `tests/engines-dsh-compat.test.ts`。
+- **支持的 DSH 范围**：`engines.dsh = ">=0.2.0-rc.2"`——是**下界，不是上限**。0.2.1 起**该字段单独决定兼容性**（上游 `evaluatePluginCompatibility`：`engines.dsh` 声明后 peer 不再参与门禁）；单元门禁直接调用上游评估器，并断言**性质**——从下界起的每一代都被放行——所以上游发新版不需要插件跟着发新版，见 `tests/engines-dsh-compat.test.ts`。卡片按宿主**提供什么**来适配，而不是按版本号匹配，所以遇到没审过的宿主时降级的是单个控件，而不是整包被拒。
 - **两种模型选择载体，同一份产物。** DSH 0.2.0/0.2.1 允许插件在 `agent/request` 里替换 wire 模型；0.2.2 则在 `agent/pre-step` **之前**就快照本步的 provider/model，并拒绝之后的改动。插件探测 agent 的结构，用宿主提供的那一套——不查版本号，也不出第二个构建。
 - **0.2.2+ 上会变什么。** 那里必须用 `agent.model.select()` 在步骤准备之前写入选择，而唯一够早的公开时机是收件箱的同步插入。因此**单步对话跑在"读到提示词之前"选定的档位上**，Judge 的判定作用于**下一步**。`/route-force` 仍然精确；多步工具轮的第一步之后，每一步仍按判定路由。`routing.initialTier`（默认 `smart`）决定这个未经判定的首轮。完整契约见 SPEC §2.3，诊断过程见 ALIGNMENT §R18。
 - **0.2.2+ 上的故障转移会降级。** 失败的步骤不会在同一步内换模型重试（它的选择已冻结）；失败会如实上报，由**下一步**换到同档位的健康模型（SPEC §8.5）。
@@ -288,7 +288,7 @@ Harness 原生的 `subagent` 工具是**异步**的：工具立即返回 `starte
 
 ```sh
 npm run build       # tsc（host → dist/）+ tsc client + tsdown（client bundle → dist/client.js）
-npm test            # vitest（27 个文件、536 个测试：EV 路由 / 故障转移签名 / 裁判解析与提示词契约 / 裁判来源与可用性阶梯与决策协议 / 编排与阻塞式 delegate / 配置 schema 与迁移 / 遥测 / 路由通知 / release 装配 / 配置注册表与 GUI 表单模型 + 卡片 UX + 模型目录 / 打包安装契约）
+npm test            # vitest（28 个文件、550 个测试：EV 路由 / 故障转移签名 / 裁判解析与提示词契约 / 裁判来源与可用性阶梯与决策协议 / 编排与阻塞式 delegate / 配置 schema 与迁移 / 遥测 / 路由通知 / release 装配 / 配置注册表与 GUI 表单模型 + 卡片 UX + 模型目录 / 打包安装契约）
 npm run typecheck
 ```
 
