@@ -101,7 +101,7 @@
     "@types/node": "^26.2.0",
     "@types/react": "~19.3",
     "@types/react-dom": "~19.3",
-    "@vitest/coverage-v8": "^2.1.9",
+    "@vitest/coverage-v8": "^5.1.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsdown": "^0.22.14",
