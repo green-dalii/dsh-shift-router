@@ -96,6 +96,12 @@ table IS the rule — if you are unsure where something goes, it goes where the 
 Both README languages are one document in two languages: a change to one is a change to the other
 in the same commit.
 
+Community-health files sit outside the table: `SECURITY.md` owns vulnerability reporting,
+`CODE_OF_CONDUCT.md` owns behavior expectations, and the `.github/` templates own how issues and
+pull requests are filed. They describe how people participate, not what the software does — keep
+them free of user how-to and normative rules. The root `llms.txt` is the machine-readable summary
+crawlers and answer engines read first; it may only repeat facts owned by the documents above.
+
 ## The DSH dev loop
 
 Two different change kinds have two different apply times:
@@ -193,16 +199,21 @@ implemented (see the fixture shape in `e2e/fake-adapter.mjs`).
    `lineHeight: 17` means `17 × font-size` (React does not append `px` to `lineHeight`) — a
    ported `17px` from native CSS balloons to ~187px. Always write unitless multipliers
    (`1.2`/`1.3`) or explicit `px` strings.
-6. **Never re-spell a host contract.** Import it type-only from its declarer (SPEC §12.1) — for the
-   card that means `SlotMap['settings.plugin.item']` comes from
-   `@deepseek-ai/dsh-client-ui-settings-plugins`, and the registration passes `key: 'shift-router'`
-   (the settings namespace), never `id`. `tests/client-card-slot.test.ts` guards it against the real
-   `SlotCore`.
-7. **Never guess a platform API — read the caller that already works.** The card's model list comes
-   from `ctx.remote.session.modelCatalog()` (the `/model` selector's remote), and a wrong guess there
-   fails *silently*: the control degrades to a text box and nothing goes red (ALIGNMENT §R7). When
-   adding a card control backed by host data, copy the call from the DSH package that owns the
-   surface, then pin the response shape in a test.
+6. **Never re-spell a host contract.** Import it type-only from its declarer (SPEC §12.1). For the
+   card that means the primary registrations — `plugins.row.config` and `plugins.bundle.config` —
+   come from `@deepseek-ai/dsh-client-ui-plugin-manager`, keyed `<bundle>#<row id>` and by bundle
+   name. The legacy `settings.plugin.item` registration (from
+   `@deepseek-ai/dsh-client-ui-settings-plugins`, keyed by the settings namespace) is the
+   0.1.5-era fallback in `legacy-slot.ts`; on current shells it stays inert. Do not re-key a
+   registration to the row `id` — the key is owned by the declaring package.
+   `tests/client-card-slot.test.ts` guards the registrations against the real `SlotCore`.
+7. **Never guess a platform API — read the caller that already works.** The card's model list goes
+   through `modelCatalogRemoteOf()` (`src/client/model-catalog.ts`), which probes both host faces
+   — `remote.models.catalog()` on 0.3.0 and `remote.session.modelCatalog()` before it — reading
+   each namespace defensively, because touching an uninjected namespace throws on current shells
+   (ALIGNMENT §R19). A wrong guess here fails *silently*: the control degrades to a text box and
+   nothing goes red. When adding a card control backed by host data, copy the call from the DSH
+   package that owns the surface, then pin the response shape in a test.
 8. Run `npm run typecheck && npm test && npm run build && npm run test:e2e` before opening a
    PR; verify the card in the browser e2e above for layout regressions (light and dark themes).
 9. **User-visible host text names the plugin.** A message the plugin writes into a session must
@@ -255,9 +266,17 @@ crawl that topic and npm; nothing needs submitting to a private registry.
    `dsh-client-ui-sidebar-documentpreview@^0.1.5-rc.3`). Run it locally against your installed
    harness, where it is authoritative.
 4. `npm pack --dry-run` and confirm `files` still ships the artifacts, the patch and the docs.
-5. Publish: `npm publish` (runs `prepare`, then `prepublishOnly`), or hand out the tarball.
-6. Tag the release (`git tag vX.Y.Z`) and push main + the tag — both READMEs pin the git
-   install channel to `#vX.Y.Z`, so an untagged release leaves that channel broken.
+5. Push main, then tag and push the release tag (`git tag -a vX.Y.Z -m 'vX.Y.Z'`,
+   `git push origin main vX.Y.Z`). Publishing is the tag's job, not a laptop command:
+   `publish.yml` fires on the `v*` tag, checks the tag equals `package.json`'s version, re-runs
+   the gates, and publishes to npm through the Trusted Publisher with provenance — no npm token
+   anywhere (`prepublishOnly` still runs inside that flow). The workflow can be dispatched by
+   hand from Actions, but the tag is the release act. Both READMEs pin the git install channel
+   to `#vX.Y.Z`, so an untagged release leaves that channel broken, and npm will not accept the
+   same version twice.
+6. Watch the publish run (`gh run list --workflow publish.yml`) and verify the registry
+   (`npm view dsh-shift-router@X.Y.Z --registry=https://registry.npmjs.org/`; the registry can
+   lag a few minutes behind the run). To hand out a tarball instead, `npm pack` is still the way.
 7. Local review workflow: keep review-round changes as one local commit (amend while
    unpushed) and let the maintainer approve before pushing — see `ROADMAP.md`.
 

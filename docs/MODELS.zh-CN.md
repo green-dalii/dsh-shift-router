@@ -1,3 +1,5 @@
+[English](MODELS.md) · **简体中文**
+
 # 模型选型
 
 **判定「这个部署实际能调哪些模型」的唯一事实来源是运行时模型目录**：
@@ -13,14 +15,14 @@
 DSH 通过适配器解析每一个已配置的 Provider，目录就是这次解析的投影。由此有两个习惯：
 
 - **读目录，不要猜。** GUI 卡片的 provider/model 下拉与 `/model` 渲染的都是它
-  （[SPEC §12.3](../SPEC.md#123-card-ux-rules-normative)、[README §命令](../README.md#commands)）——
+  （[SPEC §12.3](../SPEC.md#123-card-ux-rules-normative)、[README §命令](../README.zh-CN.md#命令)）——
   某一档能用什么，就等于下拉框给什么。
 - **Provider 里没写 `models` ≠ 没有模型。** 内置 Provider 由**已安装目录**作答，因此某条路由可以
   解析出你 `settings.yaml` 里从未列过的模型 —— 显式列表是**覆盖**，不是清单。这也是「可用性以
   目录为准」而不是以任何手写表为准的原因。
 
 一个明确标注的例子：本项目开发机有四条 `llm-pi-ai` 路由 —— `command-code`（71 个显式模型）、
-`openrouter`（15 个免费）、`or`（1 个免费）、`minimax-cn`（未写）。这是**某一个部署**的形态，
+`openrouter`（15 个免费）、`or`（1 个免费）、`minimax-cn`（无）。这是**某一个部署**的形态，
 不是推荐清单。
 
 > 来源：该部署 `$DSH_HOME/settings.yaml` 的 `llm-pi-ai.providers`，读取于 2026-09-21；
@@ -34,7 +36,7 @@ Fast 档承担大多数轮次，因此要同时满足三件事：**便宜、快�
 是否留在 Fast（[SPEC §6.4](../SPEC.md#64-judge-source)）。选型上找便宜、但上下文窗口装得下你的工作
 集的模型；如果团队会贴截图，优先选同时接受图片的。
 
-| 模型（OpenRouter 广告的 id） | 上下文 | 输入模态 | 价格 / 百万 token（入 → 出） |
+| 模型（OpenRouter 公布的 id） | 上下文 | 输入模态 | 价格 / 百万 token（入 → 出） |
 |---|---|---|---|
 | `qwen/qwen3.7-flash` | 1,000,000 | text、image、video | $0.03 → $0.13 |
 | `z-ai/glm-5.3-flash` | 1,310,720 | text、image、video | $0.09 → $0.30 |
@@ -52,7 +54,7 @@ Fast 档承担大多数轮次，因此要同时满足三件事：**便宜、快�
 Smart 是升级目标：多步推理、大重构、陌生代码库，以及「判断错了代价很高」的轮次。这里深度与上下文
 长度优先，价格反而次要，因为这一档是被刻意使用的（[SPEC §3](../SPEC.md#3-ev-economics-normative)）。
 
-| 模型（OpenRouter 广告的 id） | 上下文 | 输入模态 | 价格 / 百万 token（入 → 出） |
+| 模型（OpenRouter 公布的 id） | 上下文 | 输入模态 | 价格 / 百万 token（入 → 出） |
 |---|---|---|---|
 | `anthropic/claude-opus-5` | 1,000,000 | text、image、file | $5.00 → $25.00 |
 | `openai/gpt-5.6-sol` | 1,050,000 | text、image、file | $2.00 → $10.00 |
@@ -146,7 +148,7 @@ switch to an image-capable model to read images
 ## 一个可照抄的双档配置
 
 两个入口写的是同一份东西。这里只出现 `deepseek-official` 的 id，因为该路由的模型清单就是 DSH
-适配器自己的（来源见下）—— 换成你的目录真正广告的 id。
+适配器自己的（来源见下）—— 换成你的目录里真正公布的 id。
 
 作为 `~/.dsh/profiles/web/cordis.patch.yml` 里的 patch 行（patch 行会**替换整个 `config` 值**，
 因此需要的键都要重述 —— [SPEC §10](../SPEC.md#10-configuration-reference)）：
@@ -208,7 +210,7 @@ shift-router:
 如果某一档始终为空，路由器会**保持原位**而不是猜测；空链或惰性链在第 1、2 步就能看见，而不必等到
 路由行为异常才发现。
 
-> 来源：SPEC §11–§13.1 与本仓库 [README §安装](../README.md#install)，读取于 2026-09-21。
+> 来源：SPEC §11–§13.1 与本仓库 [README §安装](../README.zh-CN.md#安装)，读取于 2026-09-21。
 
 ## 来源
 

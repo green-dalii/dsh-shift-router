@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- README: fix the stale test count (536 tests in 27 files → 550 in 28, matching the
+  badge and the suite) and the v0.5.0 upgrade pointer (now the `[0.6.0]` section,
+  where the migration is documented). The DSH badge now states the floor
+  (`>=0.2.0-rc.2`) instead of a capped-looking range, and the coverage badge links
+  to the CI runs instead of the workflow file.
+- CHANGELOG: remove a stray duplicate `[Unreleased]` / `[0.9.1]` heading pair that
+  sat between the 0.7.4 and 0.7.3 entries.
+- CONTRIBUTING: the release steps now match `publish.yml` (pushing the `v*` tag publishes
+  through the Trusted Publisher; there is no laptop `npm publish`), and guidelines 6–7 describe
+  the current host contracts — the plugin-manager config slots and the dual model-catalog probe
+  — instead of the 0.1.5-era ones.
+- Simplified Chinese README: restore the e2e section's opening paragraph, add the missing
+  `Worker delegation:` field to the `/router status` row, drop the duplicated throughput note,
+  and replace machine-translation artifacts ("advertises" → 列出/公布). Tier is now 档
+  throughout (gear presets are 挡位）, quotes are 「」, and the backoff ladder uses readable
+  time units. `docs/MODELS.zh-CN.md` links back to the Chinese README and both MODELS pages
+  cross-link; both READMEs state that the Chinese edition tracks the English reference.
+- ROADMAP: delete a duplicated "DSH 0.2.2 carrier support" row and refresh stale status
+  claims (the R12 round heading, the e2e harness generation, the maintainer-desktop row).
+- README (both languages): add a table of contents, an at-a-glance fact table, prerequisites,
+  a Managing section (upgrade / uninstall / roll back), troubleshooting, and an FAQ; document
+  the desktop-app install path (the `desktop` profile is app-managed, so the CLI examples keep
+  targeting `web`); move Hot reload after the user-facing flow; and split the longest feature
+  bullets so they read in one pass. The decision-model bullet now matches in both languages
+  (measured 1.4–5.7 s locally, two of four verdicts would have died at the 5 s default), and
+  the judge-timeout row attributes its 1.4–6.6 s figure to upstream.
+- Community health: add `SECURITY.md` (private vulnerability reporting, supported-version
+  policy), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), bug/feature issue forms and a PR
+  checklist template, weekly Dependabot for npm and Actions, and an `.editorconfig`.
+- Discoverability: add a root `llms.txt` (one-paragraph summary, requirements, install, and
+  links to every document) and ship it in the package; tighten the npm description and add
+  search keywords (`deepseek`, `llm-cost-optimization`, `ai-agents`, `agent-orchestration`,
+  `model-selection`).
+
 ## [0.9.1] - 2026-12-15
 
 Baseline: **the DSH compatibility gate becomes a floor, not a ceiling, and DSH
@@ -324,10 +360,6 @@ whose carrier is older than the library it needs.
   children of `node-addon-require-builtin@0.1.7`; an incremental `npm install`
   had left them out and npm from node 24 refuses that lockfile. The recovery
   order that keeps them is in ALIGNMENT §R15.10.
-
-## [Unreleased]
-
-## [0.9.1] - 2026-12-15
 
 ## [0.7.3] - 2026-10-06
 

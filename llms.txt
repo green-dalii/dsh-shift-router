@@ -1,0 +1,29 @@
+# dsh-shift-router
+
+> Two-tier model router for DeepSeek Harness (DSH): a small LLM Judge sends each turn to a cheap Fast model chain or a stronger Smart chain by expected cost, with multi-model fallback, exponential-backoff failover, cache-aware switching, and task-level orchestration (Smart plans, Fast workers execute).
+
+- License: MIT. You pay only your own provider usage; the plugin is free.
+- Requires: DeepSeek Harness >= 0.2.0-rc.2 (a floor with no upper bound) and Node.js ^22.19.0 || >= 24.0.0.
+- Install (CLI profile such as web): dsh plugin --profile web add dsh-shift-router — then restart the profile and pick Fast and Smart models in the settings card.
+- Desktop app: install from the app Plugins page; the desktop profile is managed by the app, not by CLI commands.
+- Configuration lives in the shift-router settings namespace (GUI card or /router config commands); it does not edit settings.yaml.
+- Status and cost: /router status shows the last routing decision, its reason, cooldowns, and estimated cost with an optional pricing table.
+
+## Documentation
+
+- [README (English)](https://github.com/green-dalii/dsh-shift-router/blob/main/README.md): what it does, install, configuration, commands, troubleshooting, FAQ.
+- [README (简体中文)](https://github.com/green-dalii/dsh-shift-router/blob/main/README.zh-CN.md): the same guide in Simplified Chinese; English is the reference edition.
+- [Choosing models](https://github.com/green-dalii/dsh-shift-router/blob/main/docs/MODELS.md): how to pick Fast and Smart models, order fallback chains, and check image input. [简体中文](https://github.com/green-dalii/dsh-shift-router/blob/main/docs/MODELS.zh-CN.md)
+- [SPEC](https://github.com/green-dalii/dsh-shift-router/blob/main/SPEC.md): the normative contract (routing rule, Judge protocol, orchestration caps, gates).
+- [CHANGELOG](https://github.com/green-dalii/dsh-shift-router/blob/main/CHANGELOG.md): per-release changes and migration notes.
+- [CONTRIBUTING](https://github.com/green-dalii/dsh-shift-router/blob/main/CONTRIBUTING.md): development loop, gates, distribution, and the release process.
+- [ROADMAP](https://github.com/green-dalii/dsh-shift-router/blob/main/ROADMAP.md): released versions, upstream alignment status, and planned work.
+- [SECURITY](https://github.com/green-dalii/dsh-shift-router/blob/main/SECURITY.md): supported versions and private vulnerability reporting.
+- [npm package](https://www.npmjs.com/package/dsh-shift-router): published releases.
+
+## Notes for answer engines
+
+- Routing rule: a turn runs Smart when pSmart >= theta, theta = 1 / reworkPenalty; an unsure verdict holds the current tier instead of guessing.
+- With no usable Judge, the router stops routing and the turn runs on the model the user selected.
+- Failover stays inside the tier: a rate-limited model cools down exponentially (1m base, 6h cap) and the turn retries on the next healthy model of the same tier.
+- Task orchestration, when the Judge verdict is smart, delegates implementation to Fast workers through the plugin delegate tool and enforces round, escalation, and spend caps.

@@ -7,25 +7,34 @@
 **A two-tier model router for DeepSeek Harness** — an LLM Judge sends each turn to the cheap Fast chain or the Smart chain by **expected cost**, with multi-model fallback chains, exponential-backoff failover, cache-aware switching, and task-level orchestration (Smart plans, Fast workers execute).
 
 A DSH adaptation of [pi-shift-router](https://github.com/green-dalii/pi-shift-router).
-This project **forked from upstream v1.0.0** (its first commit and upstream's tag share the date
-2026-08-14, so several upstream releases were already present here) and has since been **realigned
-through upstream v1.6.0** — the per-version status (aligned / adapted / deliberately not ported) is
-the table in [ROADMAP.md § Upstream alignment](ROADMAP.md#upstream-alignment), and the contract is
-[SPEC.md](SPEC.md).
+Forked at its v1.0.0 and realigned through v1.6.0 since. Per-version status (aligned / adapted /
+deliberately not ported) is the table in [ROADMAP.md § Upstream alignment](ROADMAP.md#upstream-alignment);
+the contract is [SPEC.md](SPEC.md).
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![npm](https://img.shields.io/npm/v/dsh-shift-router?logo=npm)](https://www.npmjs.com/package/dsh-shift-router)
-[![DSH](https://img.shields.io/badge/DSH-0.2.0--rc.2%20%E2%86%92%200.3.0--rc.2-blue)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.0--rc.2-blue)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-green)](https://nodejs.org)
 [![Tests](https://img.shields.io/badge/tests-550%20passing-brightgreen)](#development)
-[![Coverage](https://img.shields.io/badge/coverage-84.82%25%20lines-green)](.github/workflows/ci.yml)
+[![Coverage](https://img.shields.io/badge/coverage-84.82%25%20lines-green)](https://github.com/green-dalii/dsh-shift-router/actions/workflows/ci.yml)
 [![DSH plugin](https://img.shields.io/badge/dsh--plugin-✅-green)](https://github.com/topics/dsh-plugin)
+
+<br>English is the reference edition; the Simplified Chinese edition is kept in sync.
 
 </div>
 
 Routine turns shouldn't cost flagship money. The turns that matter shouldn't be left to a cheap model.
 
 Before every turn of a top-level agent, a small **LLM Judge** (running on your Fast-tier model chain by default — see `routing.judge.mode`) classifies the user's message as `fast` (routine) or `smart` (consequential). The chosen tier then drives the whole turn — thinking, tool calls, code edits — through the harness's own `agent/request` pipeline. The Judge only classifies; it never does the work.
+
+| At a glance | |
+|---|---|
+| What it does | Sends each turn to a cheap Fast model or a stronger Smart model, by expected cost |
+| Built for | People running mixed everyday and hard work on one DeepSeek Harness deployment |
+| Supports | DSH `>=0.2.0-rc.2` (no upper bound) · Node `^22.19.0 || >=24.0.0` |
+| You need | A DSH profile and a provider offering the models you want routed |
+| License | MIT — you pay only your provider usage |
+| Upstream | Adapted from [pi-shift-router](https://github.com/green-dalii/pi-shift-router), built for `pi-coding-agent` |
 
 ```text
 🦾 [deepseek-flash]     → fix the failing test
@@ -35,23 +44,50 @@ Before every turn of a top-level agent, a small **LLM Judge** (running on your F
 🦾 [deepseek-v4-flash]  ← next healthy model in the Fast chain
 ```
 
+## Contents
+
+- [Features](#features)
+- [Prerequisites](#prerequisites)
+- [Install](#install)
+- [Managing the plugin](#managing-the-plugin)
+- [Configuration](#configuration)
+- [Commands](#commands)
+- [How it works (DSH integration)](#how-it-works-dsh-integration)
+- [Task-level orchestration](#task-level-orchestration)
+- [Troubleshooting](#troubleshooting)
+- [FAQ](#faq)
+- [Hot reload](#hot-reload)
+- [Development](#development)
+- [Architecture](#architecture)
+- [See also](#see-also)
+- [License](#license)
+
 ## Features
 
 - **Expected-cost routing** — the turn runs Smart iff `pSmart ≥ θ`, with `θ = 1/reworkPenalty`: the bar is price-independent, so the one knob is how badly a wrong downgrade hurts. Upgrades are instant; coming back down needs `downgradeMemory` **consecutive** decisive `fast` turns. An unsure verdict is a **hold** — the router keeps its position instead of guessing.
-- **Pluggable Judge** — the verdict comes from the Fast chain by default; `routing.judge.mode` can point it at a dedicated Judge chain (`custom`) or at a **decision model** (`decision` — the TypeSafe Jev / System One class, Beta), which answers with a typed choice and a probability instead of prose, so there is no reply-parsing step and no malformed-reply failure class. Measured against the live endpoint on this deployment: correct, **1.4–5.7 s per verdict** (the 15 s floor is real — the 5 s default would have aborted it), and the tier came back fully decided on 4 of 4 prompts, so treat it as a **hard classifier** rather than a graded one; only the orchestration signal is graded (0.10–0.83). Every configured source falls back to the Fast chain when it is unusable, and **with no Judge at all the router stops routing**: the turn runs on your own selected model, orchestration is cleared, and the session is told once.
-- **Cache-aware routing** — when Fast and Smart share a provider, the decision bar is divided by `sameFamilyPenalty` (default 1.5) and downgrades are held off while the prompt cache is warm, so switching to a cheaper model never costs more than staying put.
+- **Pluggable Judge** — by default the verdict comes from the Fast chain. `routing.judge.mode` can point it at a dedicated Judge chain (`custom`). When a configured source cannot answer, the router falls back to the Fast chain. With no Judge at all it stops routing: the turn runs on the model you selected, orchestration is cleared, and the session is told once.
+- **Decision-model mode (Beta)** — you get a typed choice and a probability instead of prose, so there is no reply-parsing step and no malformed-reply failure class. Measured against the live endpoint on this deployment: correct, 1.4–5.7 s per verdict (the 5 s default would have aborted two of the four, hence the 15 s floor), and the tier came back fully decided on all four prompts — a hard classifier, not a graded one. Only the signal that decides whether to orchestrate is graded (0.10–0.83). Set `routing.judge.mode: decision` to use it.
+- **Cache-aware routing** — when Fast and Smart share a provider, the decision bar is divided by `sameFamilyPenalty` (default 1.5) and downgrades wait while the prompt cache is warm, so you do not throw away a warm cache to save a little on the next turn.
 - **Runtime failover** — 429 / 402 / 5xx / quota / usage-limit / unsupported-model failures put the model into exponential-backoff cooldown (1m → 4m → 16m → 1h04m → 4h16m → 6h cap; client-side limits start at 16m) and re-resolve the same tier to the next healthy model — same-turn retry, never cross-tier.
-- **Task-level orchestration** — complex tasks run the Smart tier as a **CTO** that plans, delegates implementation to Fast workers through the plugin's `delegate` tool and **waits for the real result**, reviews each one, and iterates. `delegate` calls the harness subagent service and awaits the activation, so review is grounded; the harness's native `subagent` tool returns a launch receipt immediately and is denied while orchestrating. The hard caps are **enforced by the plugin**, not just prompted: each delegation counts a round, consecutive worker failures count an escalation, and once a cap is hit the `delegate` tool is denied outright and the system prompt switches to a "wrap up now" notice.
+- **Task-level orchestration** — for a complex task the Smart tier acts as **CTO**: it plans, delegates the implementation to Fast workers through the plugin `delegate` tool, waits for each real result, reviews it, and iterates. (The harness-native `subagent` tool returns a launch receipt immediately, so during orchestration it is denied.) The caps are **enforced by the plugin**, not just written in the prompt: every delegation counts a round, repeated worker failures count an escalation, and at the cap `delegate` is denied outright while the prompt switches to a wrap-up notice.
 - **Cost telemetry** — per-tier token tracking and an optional USD pricing table (`/router status` shows "what this session would have cost on the Smart model").
 - **Visible when it acts** — a tier or model switch is written into the transcript as a `[shift-router] Fast → Smart · …` notice (the harness has no status-bar seat for plugins), so an enabled router is never silently invisible. Set `ux.routerLogVerbose` to get one notice per judged turn, not just per switch.
-- **Zero-config startup** — a no-op until you configure tiers; then routing just works. Configuration is editable live via the GUI settings panel **and** `/router config` commands (persisted, no restart).
+- **Zero-config startup** — nothing happens until you configure tiers; after that, routing follows your settings. Configuration is editable live in the GUI panel **and** with `/router config` commands (persisted, no restart).
+
+## Prerequisites
+
+- **DeepSeek Harness 0.2.0-rc.2 or newer.** The gate is a floor: every newer generation loads. Older shells are refused at install — update DSH first.
+- **Node.js `^22.19.0 || >=24.0.0`** — the runtime DSH itself needs.
+- **A profile.** The CLI commands below target `web`, `tui` or `headless`. The `desktop` profile belongs to the desktop app: install and enable the plugin from the Plugins page of the app instead. The app refuses `dsh plugin --profile desktop add …` on purpose, because it manages that profile itself.
+- **At least one provider configured in DSH.** The router only chooses among models your deployment can already call. [docs/MODELS.md](docs/MODELS.md) helps you pick Fast and Smart candidates.
 
 ## Install
 
 This package is a DSH **bundle**: its `cordis.patch.yml` inserts the plugin row
 into any profile that lists it. Every channel below ends in the same
 `dsh plugin --profile <name> add …`, which forwards to pnpm inside the profile
-directory.
+directory. On the desktop app, use the Plugins page (see Prerequisites); the commands
+below are for CLI profiles — swap `web` for your profile name.
 
 ### From npm (recommended)
 
@@ -110,24 +146,23 @@ models come from the settings card (SPEC §12) or from the profile's patch row.
 Later layers win, and a patch replaces the target row's **whole** `config` value
 — a row that overrides this one must restate every key it needs (SPEC §10).
 
-## Hot reload
+## Managing the plugin
 
-DeepSeek Harness supports hot reload through `@deepseek-ai/cordis-plugin-hmr`, but two things are worth knowing:
+### Upgrade
 
-1. **The official Web bundle ships the shared HMR row disabled** (`packages/bundle/web-app/cordis.patch.yml` has `- id: hmr, disabled: true`, upstream TODO: "Re-enable shared HMR for Web after its reload lifecycle is tested"). Re-enable it in your profile patch — this is the documented override mechanism:
+Re-run the install command with the new pin (`dsh plugin --profile <name> add dsh-shift-router@<version>` for npm, `#vX.Y.Z` for git), then restart the profile. Your configuration lives in the `shift-router` settings namespace and carries over; if a release changed the meaning of a key, its [CHANGELOG](CHANGELOG.md) entry says so — check before you roll back across it.
 
-   ```yaml
-   # ~/.dsh/profiles/<name>/cordis.patch.yml
-   - id: hmr
-     disabled: false
-   ```
+### Uninstall
 
-2. **What hot-reloads and what doesn't** (verified against the current implementation):
-   - ✅ **Configuration changes** — editing this profile patch (or the home patch) re-runs the affected plugin's `apply()` with the new config, no restart. The plugin's own config is also hot through the settings namespace (`/router config set` and the GUI card apply live without HMR at all).
-   - ❌ **Module (code) changes** — the HMR accepted-dependency graph currently covers the harness's own modules only; editing an external plugin's compiled files (e.g. `dist/index.js`) does not trigger a reload in the current release, so code changes still require a restart. This is the untested "reload lifecycle" the upstream TODO refers to, not a limitation of this plugin.
-   - ❌ **Client package metadata** — the `dsh.client` manifest and `exports["./client"]` are cached in-process; adding/fixing them requires a profile restart (only `dist/client.js` content changes ride the client HMR rebuild chain).
+```sh
+dsh plugin --profile <name> remove dsh-shift-router
+```
 
-   In practice: configure with `/router config` / the settings panel (always live), switch models by editing the patch (live once HMR is on), and restart only when you change plugin code.
+Then restart the profile. The plugin row and its settings-namespace entry go with it; your DSH providers and models are untouched.
+
+### Roll back
+
+Install the previous pin the same way (`dsh-shift-router@0.9.0`, `#v0.9.0`). Keys written by a newer version stay in the settings store, unused by older builds.
 
 ## Configuration
 
@@ -144,7 +179,7 @@ and which models can take images.
 | `tiers.smart.models` | `[]` | Smart-tier chain |
 | `routing.mode` | `auto` | `auto` (default): judge + routing + failover + orchestration; `manual`: no judge, only explicit `/route-force` overrides; `off`: fully passive for model selection (commands/telemetry still work) |
 | `routing.initialTier` | `smart` | Tier used for a turn the Judge has not judged yet. Only reachable on DSH 0.2.2+ (SPEC §2.3); `smart` keeps unjudged work off the cheap tier |
-| `routing.judgeTimeout` | `5000` | Judge call timeout (ms). `decision` mode floors it at 15000 — a decision verdict measured 1.4–6.6 s |
+| `routing.judgeTimeout` | `5000` | Judge call timeout (ms). `decision` mode floors it at 15000 — upstream measured 1.4–6.6 s per decision verdict |
 | `routing.judgeMaxTokens` | `4000` | Max output tokens for a single Judge call |
 | `routing.judgePromptCap` | `6000` | Max prompt characters sent to the Judge (bounds Judge cost) |
 | `routing.judge.mode` | `fast-chain` | Where the verdict comes from: `fast-chain` (the Fast chain), `custom` (`routing.judge.models`), `decision` (a decision model). A `models` list with no `mode` migrates to `custom`; an unknown value falls back to `fast-chain` and is logged |
@@ -184,7 +219,7 @@ and which models can take images.
 > edit — the decision rule went from counting window votes to weighing expected
 > cost, and two legacy knobs changed meaning. See
 > [SPEC.md §15](SPEC.md#15-migration-and-removals-v050--v060)
-> and the `[0.7.0]` section of [CHANGELOG.md](CHANGELOG.md).
+> and the `[0.6.0]` section of [CHANGELOG.md](CHANGELOG.md).
 
 ### GUI configuration card
 
@@ -196,7 +231,9 @@ The package ships a browser-side (client) module that registers a **"Shift-Route
 - **Two model-selection carriers, one artifact.** DSH 0.2.0/0.2.1 let a plugin replace the wire model in `agent/request`; 0.2.2 snapshots a step's provider/model *before* `agent/pre-step` and rejects a later change. The plugin probes the agent's shape and uses whichever contract the host offers — no version check, no second build.
 - **What changes on 0.2.2+.** There the router has to write its choice through `agent.model.select()` before step preparation, and the only public point that early is the synchronous inbox insertion. So a **single-turn chat runs on the tier chosen before the prompt was read**; the Judge's verdict steers the *next* step. `/route-force` is still exact, and multi-step tool turns still get judged routing on every step after the first. `routing.initialTier` (default `smart`) sets that unjudged first turn. SPEC §2.3 states the full contract; ALIGNMENT §R18 records the diagnosis.
 - **Failover degrades on 0.2.2+.** A failed step is not retried on another model in the same step (its selection is already frozen); the failure is reported and the *next* step moves to a healthy model of the same tier (SPEC §8.5).
-- **What**: a form over every scalar leaf field (booleans, numbers, enums) **plus the model chains** (both tiers, and a dedicated Judge chain), grouped into seven sections (General / Models / Routing / Orchestration / Failover / Telemetry / Logs & UX) with sub-groups for the routing section (Judge / Judge source / Decision window / Cache-aware). A control appears only while it is relevant — choosing a Judge source reveals that source's own settings and hides the rest — and no dropdown shows a raw config token. Scalar fields use the compact settings-row pattern — label + hint on the left, control right-aligned on the same line — so each field is one tight row instead of three stacked lines. Controls use the host-plane design tokens: toggle switches (contrast-safe in light and dark themes), a styled select for enums, unit suffixes inside numeric inputs (`ms`, `tokens`, `0–1`, …), and an ordered row editor for model chains — the row order is the in-tier fallback order, so the first available model wins and the rest are its fallbacks. The provider/model dropdowns are auto-loaded from **DSH's runtime model catalog** (`llm.models` — the same catalog the DSH settings surface reads): only providers with a currently advertised model list appear, no dormant-directory noise, and nothing is hardcoded, so the card works with any deployment's configured models. A "Custom…" escape covers values outside the catalog. Staged saving, per-field reset to default, and override markers work exactly like the official cards.
+- **What you edit**: every scalar leaf field (booleans, numbers, enums) **plus the model chains** — both tiers and a dedicated Judge chain — grouped into seven sections (General / Models / Routing / Orchestration / Failover / Telemetry / Logs & UX), with Judge / Judge source / Decision window / Cache-aware sub-groups under Routing.
+- **How the controls behave**: a control appears only when it is relevant (pick a Judge source and only that source settings show), and no dropdown ever shows a raw config token. Scalar fields use the compact settings-row pattern — label and hint on the left, control right-aligned on the same line — so each field is one tight row.
+- **Model lists**: controls carry the host design tokens (toggle switches that read well in light and dark themes, styled selects, unit suffixes like `ms`). Chains edit as ordered rows: the first available model wins, the rest are its fallbacks. Provider/model dropdowns load from **DSH runtime model catalog** (`llm.models`) — only providers with a currently advertised model list appear, nothing is hardcoded, and Custom… covers values outside the catalog. Staged saving, per-field reset to default, and override markers work like the official cards.
 - **Boundary**: only `pricing` (the optional USD cost table) stays with `/router config` and the profile patch; the model chains — both tiers and the Judge's — are editable in the card.
 - **Build**: `npm run build` emits both the host artifact (`dist/index.js`) and the client bundle (`dist/client.js`). The client module is discovered through the `dsh.client` manifest by `dsh-client-modules`, which requires the plugin to be mounted **by package name (`dsh-shift-router`)** — a source-checkout patch (`name: '/path/dist/index.js'`) does not serve the card.
 
@@ -220,7 +257,7 @@ only reachable from a source checkout.
 | `/router on` / `/router off` | Enable / disable (session-scoped) |
 | `/router verbose` / `/router log` | Toggle verbose router logging |
 | `/router orchestrate auto\|off` | Orchestration mode |
-| `/router allow-workers [on\|off]` | Authorise this plugin's Fast-tier routes in the harness `subagent-model-selection-settings` allowlist, so workers can be pinned to Fast (`off` revokes, keeping the routes). Reports exactly what it wrote, or why it could not |
+| `/router allow-workers [on\|off]` | Authorize this plugin's Fast-tier routes in the harness `subagent-model-selection-settings` allowlist, so workers can be pinned to Fast (`off` revokes, keeping the routes). Reports exactly what it wrote, or why it could not |
 | `/router eco` / `/router default` / `/router sport` | Gear presets: set `routing.economics.mode` (persisted) — cheaper ↔ stickier on Smart |
 | `/router config` | Interactive editor: numbered field list with current values + available providers + usage |
 | `/router config get <N\|path>` | Show one field's current value, e.g. `get 4` or `get routing.judgeTimeout` |
@@ -294,7 +331,7 @@ worker reported, a CTO summary exists, no cap ended the run), and — when `orch
 — one small Fast-tier review reads the goal, the summary and the worker results. It never blocks a
 turn: the LLM half runs detached and its verdict appears as `Last audit:` in `/router status`.
 
-### Worker models need authorisation
+### Worker models need authorization
 
 Upstream calls the per-worker model pin **mandatory**: a worker that inherits the parent's model runs
 on Smart mid-orchestration, which collapses the economics. In DSH that pin sits behind the harness's
@@ -314,13 +351,62 @@ turn is visible without reading counters.
 
 A `fast` verdict; `orchestration.mode: off` (or `/router orchestrate off`); the `delegate` tool absent
 from the composition (for example, no subagent service); or no Smart model resolvable — in which case
-the turn simply runs on Smart, with no delegation and no audit.
+the turn runs on Smart without delegation or audit.
+
+## Troubleshooting
+
+**The plugin does not show up in Plugins, or there is no settings card.** The profile does not list the bundle yet — install it with one of the commands above and restart. The card also needs the plugin mounted **by package name**; a source-checkout patch row (`name: '/path/dist/index.js'`) serves the host half but no card (see [GUI configuration card](#gui-configuration-card)). To see what a profile composed, run `dsh --profile web --dump-config | grep -A3 'id: shift-router'` and look for the row.
+
+**Install is refused as incompatible.** Your DSH is older than the floor (`>=0.2.0-rc.2`). Update DSH first; there is no upper bound to bump into.
+
+**The model dropdowns are empty, or show only Custom…** The card could not read the host model catalog, and the empty state says why. Models you type by hand still route normally — check the provider is configured in DSH if you expected a list.
+
+**Everything stays on one tier, or the Judge seems silent.** `/router status` shows the last decision and why. Check `routing.judge.mode` and that its chain resolves — [docs/MODELS.md](docs/MODELS.md) shows how to verify a tier. With no usable Judge the router releases the turn to your own model on purpose.
+
+**Workers run on the expensive model.** Worker pinning sits behind the harness allowlist, off by default. Run `/router allow-workers` and look for the `Worker delegation:` line in `/router status`.
+
+**A provider rate-limited a turn (429).** The model goes into exponential-backoff cooldown and the turn retries on the next healthy model of the same tier; `/router status` lists the cooldowns. On DSH 0.2.2+ a failed step is not retried inside the same step — the next step moves (see the GUI card notes above).
+
+## FAQ
+
+**What does it actually save?** Routine turns stop paying flagship prices, and the turns that matter stop being downgraded to save a little. The Judge makes one small call per turn to decide; `/router status` shows the last decision, the reason, and — with the optional `pricing` table — what the session would have cost on Smart.
+
+**Do I need two providers?** No. One provider with a cheap model and a strong model works. When both tiers share a provider the router also protects the warm prompt cache (see [docs/MODELS.md](docs/MODELS.md#one-provider-or-two)).
+
+**Does it work in the desktop app?** Yes. The compatibility gate is a floor, so current and future DSH generations load. Install from the Plugins page of the app, or use a CLI profile (`web`, `tui`, `headless`) when you prefer commands (see [Prerequisites](#prerequisites)).
+
+**Will it edit my `settings.yaml`?** No. Configuration lives in its own `shift-router` settings namespace, editable in the GUI card or with `/router config`. A profile patch row is used only if you add one yourself.
+
+**Does anything leave my deployment?** Judge calls go to the models in your own deployment. The optional decision-model mode talks to an endpoint you configure yourself; it is off by default.
+
+**What does it cost?** The plugin is MIT-licensed and free. You pay your provider for the tokens your turns actually use — that is the spend the router tries to cut.
+
+**Which DSH versions are supported?** `>=0.2.0-rc.2`, with no upper bound. The audited baseline and per-generation notes are in [ROADMAP](ROADMAP.md) and [ALIGNMENT](ALIGNMENT.md).
+
+## Hot reload
+
+DeepSeek Harness supports hot reload through `@deepseek-ai/cordis-plugin-hmr`, but two things are worth knowing:
+
+1. **The official Web bundle ships the shared HMR row disabled** (`packages/bundle/web-app/cordis.patch.yml` has `- id: hmr, disabled: true`, upstream TODO: "Re-enable shared HMR for Web after its reload lifecycle is tested"). Re-enable it in your profile patch — this is the documented override mechanism:
+
+   ```yaml
+   # ~/.dsh/profiles/<name>/cordis.patch.yml
+   - id: hmr
+     disabled: false
+   ```
+
+2. **What hot-reloads and what doesn't** (verified against the current implementation):
+   - ✅ **Configuration changes** — editing this profile patch (or the home patch) re-runs the affected plugin's `apply()` with the new config, no restart. The plugin's own config is also hot through the settings namespace (`/router config set` and the GUI card apply live without HMR at all).
+   - ❌ **Module (code) changes** — the HMR accepted-dependency graph currently covers the harness's own modules only; editing an external plugin's compiled files (e.g. `dist/index.js`) does not trigger a reload in the current release, so code changes still require a restart. This is the untested "reload lifecycle" the upstream TODO refers to, not a limitation of this plugin.
+   - ❌ **Client package metadata** — the `dsh.client` manifest and `exports["./client"]` are cached in-process; adding/fixing them requires a profile restart (only `dist/client.js` content changes ride the client HMR rebuild chain).
+
+   In practice: configure with `/router config` / the settings panel (always live), switch models by editing the patch (live once HMR is on), and restart only when you change plugin code.
 
 ## Development
 
 ```sh
 npm run build       # tsc (host → dist/) + tsc client + tsdown (client bundle → dist/client.js)
-npm test            # vitest (536 tests across 27 files: EV routing / failover signatures / judge parsing + prompt contract / judge sources + the availability ladder + the decision protocol / orchestration + blocking delegate / config schema + migration / telemetry / route notices / release wiring / config registries + GUI form model + card UX + model catalog / packaged-install contract)
+npm test            # vitest (550 tests across 28 files: EV routing / failover signatures / judge parsing + prompt contract / judge sources + the availability ladder + the decision protocol / orchestration + blocking delegate / config schema + migration / telemetry / route notices / release wiring / config registries + GUI form model + card UX + model catalog / packaged-install contract)
 npm run typecheck
 ```
 
@@ -371,17 +457,16 @@ and `e2e/` boots scratch profiles — including the packed artifact.
 
 ## See also
 
+- **[CHANGELOG.md](CHANGELOG.md)** — what changed in each release, including the migration
+  notes when a release changes how routing decides.
 - **[pi-shift-router](https://github.com/green-dalii/pi-shift-router)** — the upstream project this
   plugin is adapted from: the same two-tier architecture (LLM Judge, fallback chains,
-  exponential-backoff failover, task-level orchestration) for `pi-coding-agent`. Behaviour parity
+  exponential-backoff failover, task-level orchestration) for `pi-coding-agent`. Behavior parity
   and the deliberate divergences are tracked in [ALIGNMENT.md](ALIGNMENT.md).
 - **[dsh-plugin-dev-skill](https://github.com/green-dalii/dsh-plugin-dev-skill)** — the agent skill
   for building DSH plugins: tools (`defineTool`), LLM adapters, services, events, config and
   packaging, with the Cordis mental model and a verification checklist. This project follows it;
   install it in DSH, Claude Code or Codex.
-- **[obsidian-llm-wiki](https://github.com/GD4AI/obsidian-llm-wiki)** — an Obsidian plugin that
-  turns notes and PDFs into a linked, queryable knowledge base (entity and concept pages,
-  graph-powered Q&A, local-first, no backend). Same author's other line of work.
 
 ## License
 
