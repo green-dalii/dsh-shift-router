@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   throughout (gear presets are 挡位）, quotes are 「」, and the backoff ladder uses readable
   time units. `docs/MODELS.zh-CN.md` links back to the Chinese README and both MODELS pages
   cross-link; both READMEs state that the Chinese edition tracks the English reference.
+- ROADMAP: delete a duplicated "DSH 0.2.2 carrier support" row and refresh stale status
+  claims (the R12 round heading, the e2e harness generation, the maintainer-desktop row).
 
 ## [0.9.1] - 2026-12-15
 

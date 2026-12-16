@@ -157,7 +157,7 @@ this plugin — is in [ALIGNMENT.md](ALIGNMENT.md) §R9; the rules are SPEC §13
 | `ux.routerLogVerbose` now means what it says: every judged turn gets a notice, not just every switch | ✅ |
 | No status bar is invented — DSH has no statusbar/toolbar slot; the harness-proven notice channel is used instead | ✅ |
 
-## Judge source + decision model round (R12, in progress)
+## Judge source + decision model round (R12, delivered)
 
 Upstream v1.7.0 asked *where* a verdict may come from. The audit — including why
 the decision transport belongs in this plugin rather than at the LLM seam, and
@@ -173,7 +173,7 @@ what we deliberately do differently from upstream — is in
 | Decision credentials resolved **per call** through the harness credential seam (settings hold only the reference name); the seam is an optional dependency, so a deployment without it falls to rung 2 instead of failing to load | ✅ |
 | `DECISION_MIN_JUDGE_TIMEOUT_MS` (15 s) floor, taken from upstream's measured 1.4–6.6 s per verdict rather than from the feature list | ✅ |
 | Resolved-model observability behind an alias (`jev-latest` → `jev-1.13.0`), logged when it moves | ✅ |
-| Decision-protocol wire shapes (request body, response parsing, out-of-set rejection, `noul` threshold) unit-tested against fixtures taken from upstream's implementation | ✅ (live verification is a Planned item) |
+| Decision-protocol wire shapes (request body, response parsing, out-of-set rejection, `noul` threshold) unit-tested against fixtures taken from upstream's implementation | ✅ (live verification delivered in R13 — see below) |
 | Release is distinguishable from hold end to end: `RouteDecision.released`, a `no judge · not routing` notice, `/router status` wording, and `agent/request` leaving the wire alone for the whole turn | ✅ |
 | The source is reachable from both configuration surfaces: `routing.judge.mode` / `.models` / `decision.*` are in `CONFIG_FIELDS` **and** `CARD_FIELDS` under a new *Judge source* sub-group, which required adding a `string` leaf type to both registries | ✅ (verified in a real browser: 0 overlaps / 0 text spills with Advanced open) |
 | One sub-form per mode: `visibleWhen` in the field registry gates the Judge's controls, applied identically to the render and the save plan (hidden ⇒ not written, never deleted) | ✅ R13 |
@@ -181,7 +181,7 @@ what we deliberately do differently from upstream — is in
 | The card renders what the controller publishes (`publishedFields`) — the seam where a unit-tested projection and the actual DOM disagreed until a browser run caught it | ✅ R13 (`ALIGNMENT.md` §R13.3) |
 | Live verification of the decision protocol against TypeSafe, with the measurements that make the timeout floor and the Beta posture concrete | ✅ R13 (`ALIGNMENT.md` §R13.5) |
 
-## R16 round — upstream v1.7.1–v1.9.0 (delivered, unreleased)
+## R16 round — upstream v1.7.1–v1.9.0 (delivered in v0.8.0)
 
 The upstream v1.9.0 release matches a real defect in this port: the Harness
 `subagent` tool returns a launch receipt immediately, so counting its tool
@@ -208,13 +208,12 @@ service's `result` promise (SPEC §7.6).
 | Orchestration acceptance audit, convergence protocol, per-worker cost attribution | ~~P2~~ | ✅ delivered in the P2 round (see that section) |
 | GUI-assisted worker route authorisation (`subagent-model-selection`) | P2 | DSH-specific; the command form shipped as `/router allow-workers`, the card-button form is open (see `ALIGNMENT.md` C4) |
 | Cross-turn orchestration lifecycle / parallel specialised workers | P3 | upstream is still Phase 3 (not implemented there either) |
-| Real-machine orchestration check (blocking `delegate` → worker → review → audit) | P2 | unit-tested; e2e now runs against `0.2.1-rc.5` (ALIGNMENT §R16.6, §R17.5) |
-| ~~DSH 0.2.2 carrier support~~ | ~~P1~~ | ✅ delivered in v0.9.0 by the two-channel design: synchronous pre-set on `agent/inbox/inserted` (before the selection snapshot) plus asynchronous correction through `agent.model.select()` (ALIGNMENT §R18, SPEC §2.2/§2.3). Per-turn precision is lost on that carrier — single-step turns become session-level (SPEC §2.3) |
+| Real-machine orchestration check (blocking `delegate` → worker → review → audit) | P2 | unit-tested; e2e now runs against `0.3.0-rc.2` (ALIGNMENT §R16.6, §R17.5, §R19) |
 | ~~DSH 0.2.2 carrier support~~ | ~~P1~~ | ✅ delivered in v0.9.0 by the two-channel design: synchronous pre-set on `agent/inbox/inserted` (before the selection snapshot) plus asynchronous correction through `agent.model.select()` (ALIGNMENT §R18, SPEC §2.2/§2.3). Per-turn precision is lost on that carrier — single-step turns become session-level (SPEC §2.3) |
 | ~~DSH compatibility gate: floor, not ceiling~~ | ~~P1~~ | ✅ delivered (ALIGNMENT §R19, SPEC §12.1.1): `engines.dsh` is `>=0.2.0-rc.2` with no ceiling, so an upstream harness release no longer needs a plugin release. The audit moved to `.github/workflows/upstream-watch.yml`, which resolves the newest published `@deepseek-ai/dsh` and asks the upstream evaluator about it |
 | Upstream report: pre-turn model-selection hook | P2 | the 0.9.0 workaround is shipped, so this is now an improvement rather than a blocker; upstream has no public issue tracker, track in this repo ([#10](https://github.com/green-dalii/dsh-shift-router/issues/10)) |
 | `select` carrier: recover per-turn precision | P2 | needs a pre-snapshot async hook upstream. Until then a single-step turn on 0.2.2 runs on the tier chosen before the Judge saw the prompt (SPEC §2.3) |
-| DSH 0.2.2+ on the maintainer's desktop | P1 | desktop ships `0.2.2-rc.5`; 0.9.0 admits it. A real-machine check is the acceptance step before this row closes |
+| DSH 0.2.2+ on the maintainer's desktop | P1 | desktop ships `0.3.0-rc.2`; the floor gate admits it. A real-machine check is the acceptance step before this row closes |
 | `package-lock.json` resolved URLs → official registry | P2 | 334/334 point at `registry.npmmirror.com`; upstream #64's `EALLOWREMOTE` failure mode applies (ALIGNMENT §R16.3) |
 | `/router config` list-model timeout | P3 | `commands.ts` awaits each provider's `listModels` with no bound; DSH has no registry refresh, but adapter round-trips can still be slow |
 | Static reasoning-effort pinning (upstream SPEC §9.5, designed only) | P3 | upstream has not implemented it; DSH host seam exists (`reasoningEffort` on `agent/request`); needs a schema + card + capability filter |
