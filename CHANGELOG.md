@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bullets so they read in one pass. The decision-model bullet now matches in both languages
   (measured 1.4–5.7 s locally, two of four verdicts would have died at the 5 s default), and
   the judge-timeout row attributes its 1.4–6.6 s figure to upstream.
+- Community health: add `SECURITY.md` (private vulnerability reporting, supported-version
+  policy), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), bug/feature issue forms and a PR
+  checklist template, weekly Dependabot for npm and Actions, and an `.editorconfig`.
 
 ## [0.9.1] - 2026-12-15
 

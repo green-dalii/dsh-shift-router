@@ -96,6 +96,11 @@ table IS the rule — if you are unsure where something goes, it goes where the 
 Both README languages are one document in two languages: a change to one is a change to the other
 in the same commit.
 
+Community-health files sit outside the table: `SECURITY.md` owns vulnerability reporting,
+`CODE_OF_CONDUCT.md` owns behavior expectations, and the `.github/` templates own how issues and
+pull requests are filed. They describe how people participate, not what the software does — keep
+them free of user how-to and normative rules.
+
 ## The DSH dev loop
 
 Two different change kinds have two different apply times:

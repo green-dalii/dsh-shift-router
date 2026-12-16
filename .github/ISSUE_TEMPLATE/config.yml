@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security reports (private)
+    url: https://github.com/green-dalii/dsh-shift-router/security/advisories/new
+    about: "Please do not open a public issue for a vulnerability — see SECURITY.md."
+  - name: Documentation
+    url: https://github.com/green-dalii/dsh-shift-router#readme
+    about: Installation, configuration, troubleshooting and FAQ live in the README.
+  - name: Code of Conduct
+    url: https://github.com/green-dalii/dsh-shift-router/blob/main/CODE_OF_CONDUCT.md
+    about: How we treat each other in this project.
