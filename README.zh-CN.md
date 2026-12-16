@@ -4,7 +4,7 @@
 
 # dsh-shift-router
 
-**面向 DeepSeek Harness 的双层模型路由器** —— LLM 裁判按**期望成本**把每一轮交给便宜的 Fast 层或 Smart 层，并配以多模型回退链、指数退避故障转移、缓存感知切换，以及「Smart 规划、Fast 执行」的任务级编排。
+**面向 DeepSeek Harness 的双档模型路由器** —— LLM 裁判按**期望成本**把每一轮交给便宜的 Fast 档或 Smart 档，并配以多模型回退链、指数退避故障转移、缓存感知切换，以及「Smart 规划、Fast 执行」的任务级编排。
 
 由 [pi-shift-router](https://github.com/green-dalii/pi-shift-router) 适配到 DSH 的版本。
 本项目**分叉自上游 v1.0.0**（本仓库首个提交与上游该 tag 同日，均为 2026-08-14，因此上游若干版本
@@ -19,30 +19,32 @@
 [![Coverage](https://img.shields.io/badge/coverage-84.82%25%20lines-green)](https://github.com/green-dalii/dsh-shift-router/actions/workflows/ci.yml)
 [![DSH plugin](https://img.shields.io/badge/dsh--plugin-✅-green)](https://github.com/topics/dsh-plugin)
 
+<br>简体中文版与英文版同步维护；如有出入，以英文版为准。
+
 </div>
 
 日常对话不该花旗舰模型的钱；真正重要的对话也不该交给便宜模型。
 
-在每个顶层 Agent 的每一轮开始之前，一个轻量的 **LLM 裁判**（默认运行在你的 Fast 层模型链上，见 `routing.judge.mode`）会把用户消息判定为 `fast`（日常）或 `smart`（重要）。被选中的层随后通过 harness 自身的 `agent/request` 管线驱动整轮——思考、工具调用、代码编辑。裁判只做判定，从不干活。
+在每个顶层 Agent 的每一轮开始之前，一个轻量的 **LLM 裁判**（默认运行在你的 Fast 档模型链上，见 `routing.judge.mode`）会把用户消息判定为 `fast`（日常）或 `smart`（重要）。被选中的档随后通过 harness 自身的 `agent/request` 管线驱动整轮——思考、工具调用、代码编辑。裁判只做判定，从不干活。
 
 ```text
 🦾 [deepseek-flash]     → fix the failing test
 🧭 judging…
 🧠 [deepseek-v4-pro]    ← "design the auth flow" → 立即升级
-⚠️ deepseek-flash 429 → 冷却中，同层故障转移 — 1 分钟后重试
+⚠️ deepseek-flash 429 → 冷却中，同档故障转移 — 1 分钟后重试
 🦾 [deepseek-v4-flash]  ← Fast 链中的下一个健康模型
 ```
 
 ## 特性
 
-- **期望成本路由（EV）** —— 当且仅当 `pSmart ≥ θ` 时走 Smart，其中 `θ = 1/reworkPenalty`：这条门槛与模型价格无关，所以唯一的旋钮就是"错误降级有多痛"。升级是即时的；降回来需要 `downgradeMemory` 次**连续**的决定性 `fast` 判定。判定不确信时一律**保持原位**，绝不猜测。
-- **可插拔的裁判来源** —— 判定默认来自 Fast 链；`routing.judge.mode` 可以把它指向一条专用裁判链（`custom`），或指向**决策模型**（`decision` —— TypeSafe Jev / System One 这一类，Beta）：它返回的是带类型的选项与概率而不是散文，因此没有回复解析步骤，也不存在"回复格式坏了"这一类失败。本部署对真实端点的实测：协议正确、**每次判定 1.4–5.7 秒**（15 秒下限是实测需要——5 秒默认值会把其中两次直接掐断），且 4 个 prompt 的档位判定全部是**完全确定**的结果，所以请把它当作**硬分类器**而不是细腻的连续判断；只有编排信号是连续的（0.10–0.83）。任何已配置的来源不可用时都会回落 Fast 链；而**完全没有裁判时路由器就停止路由**——本轮改用你自己选定的模型、编排被清除，且每个会话只提示一次。
+- **期望成本路由（EV）** —— 当且仅当 `pSmart ≥ θ` 时走 Smart，其中 `θ = 1/reworkPenalty`：这条门槛与模型价格无关，所以唯一的旋钮就是「错误降级有多痛」。升级是即时的；降回来需要 `downgradeMemory` 次**连续**的决定性 `fast` 判定。判定不确信时一律**保持原位**，绝不猜测。
+- **可插拔的裁判来源** —— 判定默认来自 Fast 链；`routing.judge.mode` 可以把它指向一条专用裁判链（`custom`），或指向**决策模型**（`decision` —— TypeSafe Jev / System One 这一类，Beta）：它返回的是带类型的选项与概率而不是散文，因此没有回复解析步骤，也不存在「回复格式坏了」这一类失败。本部署对真实端点的实测：协议正确、**每次判定 1.4–5.7 秒**（15 秒下限是实测需要——5 秒默认值会把其中两次直接掐断），且 4 个 prompt 的档位判定全部是**完全确定**的结果，所以请把它当作**硬分类器**而不是细腻的连续判断；只有编排信号是连续的（0.10–0.83）。任何已配置的来源不可用时都会回落 Fast 链；而**完全没有裁判时路由器就停止路由**——本轮改用你自己选定的模型、编排被清除，且每个会话只提示一次。
 - **缓存感知路由** —— 当 Fast 与 Smart 共享同一 provider 时，决策门槛会除以 `sameFamilyPenalty`（默认 1.5），并在 prompt 缓存仍热时抑制降级，避免切到便宜模型反而更贵。
-- **运行时故障转移** —— 429 / 402 / 5xx / 配额 / 用量上限 / 模型下线 等失败会把模型置入指数退避冷却（1m → 4m → 16m → 1h04m → 4h16m，上限 6h；客户端侧限流从 16m 起步），并在同一层内重新解析到下一个健康模型——同一轮内重试，绝不跨层。
-- **任务级编排** —— 复杂任务会让 Smart 层担任 **CTO**：规划、通过插件的 `delegate` 工具把实现委派给 Fast 层 worker 并**等待真实结果**、逐个审查并迭代。`delegate` 走 harness 的 subagent 服务并等待 activation 结束，所以审查有据可依；harness 原生的 `subagent` 工具立即返回启动收据，编排期间会被拒绝。硬上限由**插件强制执行**而非仅靠提示词：每次委派计一轮、**连续** worker 失败计一次升级，一旦触顶 `delegate` 工具会被直接拒绝、系统提示词切换为"立即收尾"通知。
-- **成本遥测** —— 按层统计 token，可选的 USD 计价表（`/router status` 会显示"本次会话若全程使用 Smart 模型将花费多少"）。**吞吐速率不在此列**：DSH 原生已在消息页脚与 trajectory 面板显示 `tok/s`，且按解码时间计算，口径更准。
-- **动作可见** —— 切换档位或模型时会往对话里写一条 `[shift-router] Fast → Smart · …` 通知（harness 没有给插件预留状态栏座位），所以插件启用后不会"静默地什么都没发生"。把 `ux.routerLogVerbose` 打开，则每一轮判定都会有一条通知，而不只是切换时。
-- **零配置启动** —— 未配置分层前完全无操作；配置完成后路由立即生效。配置可通过 GUI 设置面板 **和** `/router config` 命令实时编辑（持久化，无需重启）。
+- **运行时故障转移** —— 429 / 402 / 5xx / 配额 / 用量上限 / 模型下线 等失败会把模型置入指数退避冷却（1 分钟 → 4 分钟 → 16 分钟 → 1 小时 4 分钟 → 4 小时 16 分钟，上限 6 小时；客户端侧限流从 16 分钟起步），并在同一档内重新解析到下一个健康模型——同一轮内重试，绝不跨档。
+- **任务级编排** —— 复杂任务会让 Smart 档担任 **CTO**：规划、通过插件的 `delegate` 工具把实现委派给 Fast 档 worker 并**等待真实结果**、逐个审查并迭代。`delegate` 走 harness 的 subagent 服务并等待 activation 结束，所以审查有据可依；harness 原生的 `subagent` 工具立即返回启动收据，编排期间会被拒绝。硬上限由**插件强制执行**而非仅靠提示词：每次委派计一轮、**连续** worker 失败计一次升级，一旦触顶 `delegate` 工具会被直接拒绝、系统提示词切换为「立即收尾」通知。
+- **成本遥测** —— 按档统计 token，可选的 USD 计价表（`/router status` 会显示「本次会话若全程使用 Smart 模型将花费多少」）。
+- **动作可见** —— 切换档位或模型时会往对话里写一条 `[shift-router] Fast → Smart · …` 通知（harness 没有给插件预留状态栏座位），所以插件启用后不会「静默地什么都没发生」。把 `ux.routerLogVerbose` 打开，则每一轮判定都会有一条通知，而不只是切换时。
+- **零配置启动** —— 还没选好档位模型时完全不起作用；配置完成后路由立即生效。配置可通过 GUI 设置面板 **和** `/router config` 命令实时编辑（持久化，无需重启）。
 
 ## 安装
 
@@ -94,13 +96,13 @@ dsh plugin --profile web add /path/to/dsh-shift-router
 dsh --profile web --dump-config | grep -A3 'id: shift-router'
 ```
 
-插件无需任何配置即可加载（所有默认值都安全）；分层模型来自设置卡片（SPEC §12）或 profile 的 patch 行。后应用的层胜出，且 patch 会替换目标行的**整个** `config` 值——覆盖本行的 patch 必须重述它需要的每一个键（SPEC §10）。
+插件无需任何配置即可加载（所有默认值都安全）；档位模型来自设置卡片（SPEC §12）或 profile 的 patch 行。后应用的层胜出，且 patch 会替换目标行的**整个** `config` 值——覆盖本行的 patch 必须重述它需要的每一个键（SPEC §10）。
 
 ## 热重载
 
 DeepSeek Harness 通过 `@deepseek-ai/cordis-plugin-hmr` 支持热重载，但有两点需要了解：
 
-1. **官方 Web bundle 默认禁用了共享 HMR 行**（`packages/bundle/web-app/cordis.patch.yml` 中是 `- id: hmr, disabled: true`，上游 TODO："在 Web 的重载生命周期测试通过后重新启用共享 HMR"）。在 profile patch 中重新启用它——这是文档化的覆盖机制：
+1. **官方 Web bundle 默认禁用了共享 HMR 行**（`packages/bundle/web-app/cordis.patch.yml` 中是 `- id: hmr, disabled: true`，上游 TODO：「在 Web 的重载生命周期测试通过后重新启用共享 HMR」）。在 profile patch 中重新启用它——这是文档化的覆盖机制：
 
    ```yaml
    # ~/.dsh/profiles/<name>/cordis.patch.yml
@@ -125,11 +127,11 @@ Fast 与 Smart 模型（Fast 链默认同时充当裁判链）、什么样的模
 | 字段 | 默认值 | 说明 |
 |------|--------|------|
 | `enabled` | `true` | 总开关 |
-| `tiers.fast.models` | `[]` | Fast 层模型链（`provider/model` + `priority`）；同时也是裁判的默认来源 |
-| `tiers.smart.models` | `[]` | Smart 层模型链 |
+| `tiers.fast.models` | `[]` | Fast 档模型链（`provider/model` + `priority`）；同时也是裁判的默认来源 |
+| `tiers.smart.models` | `[]` | Smart 档模型链 |
 | `routing.mode` | `auto` | `auto`（默认）：裁判 + 路由 + 故障转移 + 编排；`manual`：无裁判，仅显式 `/route-force` 覆盖；`off`：模型选择完全被动（命令/遥测仍可用） |
 | `routing.initialTier` | `smart` | 尚未被裁判判定过的轮次用哪一档。只在 DSH 0.2.2+ 上可触发（SPEC §2.3）；`smart` 保证未判定的工作不落到便宜档 |
-| `routing.judgeTimeout` | `5000` | 裁判调用超时（毫秒）。`decision` 模式下下限被抬高到 15000——实测一次决策判定需要 1.4–6.6 秒 |
+| `routing.judgeTimeout` | `5000` | 裁判调用超时（毫秒）。`decision` 模式下下限被抬高到 15000——上游实测一次决策判定需要 1.4–6.6 秒 |
 | `routing.judgeMaxTokens` | `4000` | 单次裁判调用最大输出 token |
 | `routing.judgePromptCap` | `6000` | 发送给裁判的最大 prompt 字符数（限制裁判成本） |
 | `routing.judge.mode` | `fast-chain` | 判定来自哪里：`fast-chain`（Fast 链）、`custom`（`routing.judge.models`）、`decision`（决策模型）。只写了 `models` 而没有 `mode` 时会迁移为 `custom`；无法识别的取值回落 `fast-chain` 并记日志 |
@@ -139,15 +141,15 @@ Fast 与 Smart 模型（Fast 链默认同时充当裁判链）、什么样的模
 | `routing.judge.decision.apiKeyRef` | `''` | 保存该端点密钥的凭据名，**每次调用**都通过 harness 凭据 seam 解析（轮换后的密钥下一次判定即可生效）。空 = 使用环境自带认证 |
 | `routing.economics.reworkPenalty` | `3` | **R** —— 一次错误降级的返工代价（以价差为倍数）。当且仅当 `pSmart ≥ θ` 时走 Smart，`θ = 1/R`：R 越大 θ 越小，越黏在 Smart |
 | `routing.economics.downgradeMemory` | `2` | Smart → Fast 所需的**连续**决定性 `fast` 判定次数（hold 或 `smart` 判定都会打断连击） |
-| `routing.economics.mode` | *(未设置)* | 命名档位预设，优先级高于 `reworkPenalty`：`eco`(R=2, θ=0.5) / `default`(R=3, θ≈0.33) / `sport`(R=5, θ=0.2) |
+| `routing.economics.mode` | *(未设置)* | 命名挡位预设，优先级高于 `reworkPenalty`：`eco`(R=2, θ=0.5) / `default`(R=3, θ≈0.33) / `sport`(R=5, θ=0.2) |
 | `routing.window.size` | `5` | 决策记忆窗口大小 |
 | `routing.window.threshold` | *(未设置)* | **遗留**原始 θ 覆盖值。EV 之前的默认值 `0.6` 已失效；只有不同取值才生效（并在 `/router status` 标记 `⚠ legacy`） |
 | `routing.window.minConfidence` | `0.5` | 低于此置信度的判定按 **hold** 处理（不切换、不计入连击） |
 | `routing.cacheAware.enabled` | `true` | 同 provider 缓存保护 |
-| `routing.cacheAware.sameFamilyPenalty` | `1.5` | 两层共享 provider 时对 θ 的除数——门槛更低意味着降级更少，热缓存存活更久 |
+| `routing.cacheAware.sameFamilyPenalty` | `1.5` | 两档共享 provider 时对 θ 的除数——门槛更低意味着降级更少，热缓存存活更久 |
 | `routing.cacheAware.idleBoundaryMs` | `300000` | 热缓存被认为变冷前的空闲间隔 |
 | `routing.cacheAware.sameFamilyThreshold` | *(未设置)* | **遗留**哨兵。EV 之前的默认值 `0.9` 已失效；不同取值等价于 `sameFamilyPenalty = 3.0` |
-| `orchestration.mode` | `auto` | `auto`：复杂任务 → Smart CTO；`off`：仅普通双层路由 |
+| `orchestration.mode` | `auto` | `auto`：复杂任务 → Smart CTO；`off`：仅普通双档路由 |
 | `orchestration.maxRounds` | `6` | 委派→审查轮次硬上限（**强制执行**：每次 `delegate` 委派计一轮，派发时计数；触顶后拒绝 `delegate` 工具）。允许 0–20；旧默认值 3 在加载时迁移为 6 |
 | `orchestration.escalationThreshold` | `2` | **连续** worker 失败计一次升级；worker 成功会清零连击。达到上限后 Smart 必须亲自接管，且 `delegate` 工具被拒绝（**强制执行**） |
 | `orchestration.maxSpendUsd` | `0` | 单个编排任务的硬预算（USD）；`0` 表示不启用。它是 `capHit` 的一部分，触顶即拒绝继续委派。需要 `pricing` 才有意义——未配置定价时花费合理地保持为 0 |
@@ -165,7 +167,7 @@ Fast 与 Smart 模型（Fast 链默认同时充当裁判链）、什么样的模
 
 > 所有数字字段都经 schema 范围校验（如 `window.minConfidence` 必须在 [0,1]、`window.size` 必须是正整数）；非法值在加载 / `set` 时被拒绝，绝不静默接受。
 
-> **从 v0.5.0 升级：** 路由决策会立即发生变化（无需改配置）——决策规则从"数窗口票数"改为"权衡期望成本"，另有两个遗留旋钮的含义变更。详见 [SPEC.md §15](SPEC.md#15-migration-and-removals-v050--v060) 与 [CHANGELOG.md](CHANGELOG.md) 的 `[0.6.0]` 段。
+> **从 v0.5.0 升级：** 路由决策会立即发生变化（无需改配置）——决策规则从「数窗口票数」改为「权衡期望成本」，另有两个遗留旋钮的含义变更。详见 [SPEC.md §15](SPEC.md#15-migration-and-removals-v050--v060) 与 [CHANGELOG.md](CHANGELOG.md) 的 `[0.6.0]` 段。
 
 ### GUI 配置卡片
 
@@ -175,10 +177,10 @@ Fast 与 Smart 模型（Fast 链默认同时充当裁判链）、什么样的模
 - **位置（≤ 0.1.5-rc.x）**：设置 → 内置插件 → 可配置页；卡片占用 keyed 的 `settings.plugin.item` 单元格（`key: 'shift-router'`），传输用 `ctx.settingsScope`。每一代只声明三个槽位里的一个，所以面向另一代的注册保持静止。
 - **支持的 DSH 范围**：`engines.dsh = ">=0.2.0-rc.2"`——是**下界，不是上限**。0.2.1 起**该字段单独决定兼容性**（上游 `evaluatePluginCompatibility`：`engines.dsh` 声明后 peer 不再参与门禁）；单元门禁直接调用上游评估器，并断言**性质**——从下界起的每一代都被放行——所以上游发新版不需要插件跟着发新版，见 `tests/engines-dsh-compat.test.ts`。卡片按宿主**提供什么**来适配，而不是按版本号匹配，所以遇到没审过的宿主时降级的是单个控件，而不是整包被拒。
 - **两种模型选择载体，同一份产物。** DSH 0.2.0/0.2.1 允许插件在 `agent/request` 里替换 wire 模型；0.2.2 则在 `agent/pre-step` **之前**就快照本步的 provider/model，并拒绝之后的改动。插件探测 agent 的结构，用宿主提供的那一套——不查版本号，也不出第二个构建。
-- **0.2.2+ 上会变什么。** 那里必须用 `agent.model.select()` 在步骤准备之前写入选择，而唯一够早的公开时机是收件箱的同步插入。因此**单步对话跑在"读到提示词之前"选定的档位上**，Judge 的判定作用于**下一步**。`/route-force` 仍然精确；多步工具轮的第一步之后，每一步仍按判定路由。`routing.initialTier`（默认 `smart`）决定这个未经判定的首轮。完整契约见 SPEC §2.3，诊断过程见 ALIGNMENT §R18。
+- **0.2.2+ 上会变什么。** 那里必须用 `agent.model.select()` 在步骤准备之前写入选择，而唯一够早的公开时机是收件箱的同步插入。因此**单步对话跑在「读到提示词之前」选定的档位上**，裁判的判定作用于**下一步**。`/route-force` 仍然精确；多步工具轮的第一步之后，每一步仍按判定路由。`routing.initialTier`（默认 `smart`）决定这个未经判定的首轮。完整契约见 SPEC §2.3，诊断过程见 ALIGNMENT §R18。
 - **0.2.2+ 上的故障转移会降级。** 失败的步骤不会在同一步内换模型重试（它的选择已冻结）；失败会如实上报，由**下一步**换到同档位的健康模型（SPEC §8.5）。
-- **能力**：以表单编辑全部**标量**叶子字段（开关、数字、枚举）**以及模型链**（两层，外加一条专用裁判链），分七个分组（通用 / 模型 / 路由 / 编排 / 故障转移 / 遥测 / 日志与体验），路由分组下再分子组（裁判 / 裁判来源 / 决策窗口 / 缓存感知）。控件只在与当前选择相关时出现——选定裁判来源就只显示该来源自己的设置，其余隐藏——且任何下拉都不会出现原始配置取值。标量字段采用紧凑的「设置行」版式——左侧标签 + 说明，右侧同行右对齐控件——每个字段只占一行，不再上下堆叠三层。控件全部使用宿主平面设计令牌：开关用拨动开关（浅色/深色主题下对比度都清晰）、枚举用带箭头的下拉、数字输入框内嵌单位后缀（`ms`、`tokens`、`0–1` 等）、模型链用有序行编辑器——**行的顺序就是层内回退顺序**：优先命中排在最前的可用模型，其余作为后备。**provider/model 下拉自动载入 DSH 运行时模型目录**（`llm.models`，与设置页模型目录同源）：只列出当前有模型清单的 provider，无休眠目录噪音，且插件不硬编码任何模型，跟随任何部署的 DSH 实际配置。另有「自定义…」入口填写目录之外的取值。分段保存、单字段恢复默认与覆盖标记与官方卡片完全一致。
-- **边界**：仅 `pricing`（可选的 USD 计价表）仍由 `/router config` 或 patch 行编辑；模型链——两层以及裁判那条——都可以在卡片中直接编辑。
+- **能力**：以表单编辑全部**标量**叶子字段（开关、数字、枚举）**以及模型链**（两档，外加一条专用裁判链），分七个分组（通用 / 模型 / 路由 / 编排 / 故障转移 / 遥测 / 日志与体验），路由分组下再分子组（裁判 / 裁判来源 / 决策窗口 / 缓存感知）。控件只在与当前选择相关时出现——选定裁判来源就只显示该来源自己的设置，其余隐藏——且任何下拉都不会出现原始配置取值。标量字段采用紧凑的「设置行」版式——左侧标签 + 说明，右侧同行右对齐控件——每个字段只占一行，不再上下堆叠三层。控件全部使用宿主平面设计令牌：开关用拨动开关（浅色/深色主题下对比度都清晰）、枚举用带箭头的下拉、数字输入框内嵌单位后缀（`ms`、`tokens`、`0–1` 等）、模型链用有序行编辑器——**行的顺序就是档内回退顺序**：优先命中排在最前的可用模型，其余作为后备。**provider/model 下拉自动载入 DSH 运行时模型目录**（`llm.models`，与设置页模型目录同源）：只列出当前有模型清单的 provider，无休眠目录噪音，且插件不硬编码任何模型，跟随任何部署的 DSH 实际配置。另有「自定义…」入口填写目录之外的取值。分段保存、单字段恢复默认与覆盖标记与官方卡片完全一致。
+- **边界**：仅 `pricing`（可选的 USD 计价表）仍由 `/router config` 或 patch 行编辑；模型链——两档以及裁判那条——都可以在卡片中直接编辑。
 - **构建**：`npm run build` 会同时产出 host 产物（`dist/index.js`）与 client 产物（`dist/client.js`）。client 模块通过 `dsh.client` manifest 被 `dsh-client-modules` 扫描，**要求插件以包名（`dsh-shift-router`）挂载**——源码检出式 patch（`name: '/path/dist/index.js'`）不会提供卡片。
 
 #### 仅旧版 harness 需要：Web 设置白名单（≤ 0.1.0-rc.x）
@@ -195,21 +197,21 @@ Fast 与 Smart 模型（Fast 链默认同时充当裁判链）、什么样的模
 | 命令 | 作用 |
 |------|------|
 | `/router` | 简洁状态 |
-| `/router status` / `/router stats` | 完整状态：档位（R → θ）、分层、决策窗口（hold 显示为 `h`）、上一次判定及其**原因**、实际运行的模型 vs 路由器意图、切换记录、冷却、token、成本遥测 |
+| `/router status` / `/router stats` | 完整状态：挡位（R → θ）、分档、决策窗口（hold 显示为 `h`）、上一次判定及其**原因**、实际运行的模型 vs 路由器意图、worker 委派（`Worker delegation:`）、切换记录、冷却、token、成本遥测 |
 | `/router on` / `/router off` | 启用 / 停用（会话级） |
 | `/router verbose` / `/router log` | 详细日志开关 |
 | `/router orchestrate auto\|off` | 编排模式 |
 | `/router allow-workers [on\|off]` | 把本插件的 Fast 链写入 harness 的 `subagent-model-selection-settings` 白名单，使 worker 可被固定到 Fast（`off` 只撤销授权、保留路由）。会如实回报写入内容或失败原因 |
-| `/router eco` / `/router default` / `/router sport` | 档位预设：设置 `routing.economics.mode`（持久化）——更省 ↔ 更黏在 Smart |
+| `/router eco` / `/router default` / `/router sport` | 挡位预设：设置 `routing.economics.mode`（持久化）——更省 ↔ 更黏在 Smart |
 | `/router config` | 交互式编辑器：带编号的字段列表（含当前值）+ 可用 providers + 用法 |
 | `/router config get <N\|path>` | 显示单个字段当前值，如 `get 4` 或 `get routing.judgeTimeout` |
 | `/router config set <N\|path> <value>` | 设置单个字段（持久化），如 `set 4 8000`、`set tiers.fast.models [...]`（JSON 值自动解析） |
 | `/router config unset <N\|path>` | 清除用户覆盖——字段回退到组合默认值 |
 | `/router config diff` | 列出用户层当前持有的覆盖项 |
-| `/router config set-fast <provider/model>` | 用单个模型替换 Fast 层模型链 |
-| `/router config set-smart <provider/model>` | 用单个模型替换 Smart 层模型链 |
+| `/router config set-fast <provider/model>` | 用单个模型替换 Fast 档模型链 |
+| `/router config set-smart <provider/model>` | 用单个模型替换 Smart 档模型链 |
 | `/router config reset` | 恢复组合默认值 |
-| `/route-force <fast\|smart\|auto\|provider/model>` | 强制下一轮走某层/某模型（一次性） |
+| `/route-force <fast\|smart\|auto\|provider/model>` | 强制下一轮走某档/某模型（一次性） |
 
 ## 工作原理（DSH 集成）
 
@@ -224,14 +226,14 @@ Fast 与 Smart 模型（Fast 链默认同时充当裁判链）、什么样的模
 ## 任务级编排
 
 轮次级路由决定**用哪个模型**跑这一轮；任务级编排决定**复杂任务怎么执行**。当裁判判定 `smart`
-且 `orchestration.mode` 为 `auto`（默认）时，路由器把这一轮交给 Smart 层担任 **CTO**：它制定计划、
-用插件的 `delegate` 工具把实现委派给 Fast 层 worker 并等待真实结果、逐个审查并迭代——最后由一次
+且 `orchestration.mode` 为 `auto`（默认）时，路由器把这一轮交给 Smart 档担任 **CTO**：它制定计划、
+用插件的 `delegate` 工具把实现委派给 Fast 档 worker 并等待真实结果、逐个审查并迭代——最后由一次
 独立的验收审计核对它的说法。`fast` 判定永远不会触发这些。
 
 ### 为什么是 `delegate` 而不是 `subagent`
 
 Harness 原生的 `subagent` 工具是**异步**的：工具立即返回 `started subagent <name>`，worker 的
-真实结果稍后以一条 `subagent-settled` 消息到达。编排必须"先审查、再决定下一步"，所以插件事先
+真实结果稍后以一条 `subagent-settled` 消息到达。编排必须「先审查、再决定下一步」，所以插件事先
 注册自己的 `delegate` 工具：它调用 subagent 服务并等待 activation 的 `result`，把 worker 的最终
 输出直接作为工具结果返回。编排期间 `tools/pre-execute` 会拒绝 `subagent`，防止绕开记账。
 
@@ -252,8 +254,8 @@ Harness 原生的 `subagent` 工具是**异步**的：工具立即返回 `starte
 
 | 设置 | 默认值 | 作用 |
 |---|---|---|
-| `orchestration.maxRounds` | 6 | 每个任务的委派轮数（0–20；0 是历史的"不委派"状态） |
-| `orchestration.escalationThreshold` | 2 | **连续**多少轮 worker 失败后，Smart 层自己接管该阶段 |
+| `orchestration.maxRounds` | 6 | 每个任务的委派轮数（0–20；0 是历史的「不委派」状态） |
+| `orchestration.escalationThreshold` | 2 | **连续**多少轮 worker 失败后，Smart 档自己接管该阶段 |
 | `orchestration.maxSpendUsd` | 0（不设闸） | 达到 USD 预算即停止委派，按 `pricing` 表计价 |
 | `orchestration.workerLedgerCap` | 20 | 保留用于展示的每 worker 成本行数 |
 
@@ -261,7 +263,7 @@ Harness 原生的 `subagent` 工具是**异步**的：工具立即返回 `starte
 
 硬上限能防止跑飞，防不住 CTO **声称**验收了却其实没核对。因此真正委派过的运行会被审计：确定性
 检查总是跑（每个派发出去的 worker 都回报了、存在 CTO 总结、没有被上限截断），并在
-`orchestration.audit.enabled` 时追加一次小的 Fast 层复核，读取目标、总结与 worker 结果。它**从不
+`orchestration.audit.enabled` 时追加一次小的 Fast 档复核，读取目标、总结与 worker 结果。它**从不
 阻塞**轮次：LLM 那一半是分离执行的，结论以 `Last audit:` 出现在 `/router status`。
 
 ### worker 的模型需要授权
@@ -294,17 +296,19 @@ npm run typecheck
 
 ### 端到端测试（无需凭证）
 
+`e2e/` 里有一个假的 LLM 适配器，它注册了一个名叫 `fake` 的 provider，所以整条路由管线不用任何 API key 就能跑通：
+
 ```sh
 npm run test:e2e
 ```
 
 该脚本会建一个临时 `DSH_HOME`，把**本检出**作为 bundle 装进派生出的 `headless` profile，用假适配器跑一轮，并断言：
 
-- `ROUTER-E2E: turn ran on fake/fake-smart notice=yes` —— 裁判确实跑了、EV 规则确实升级了、真的切换了上线模型到 Smart 层，并且 `[shift-router]` 路由通知确实进入了模型请求（SPEC §13.1）；
+- `ROUTER-E2E: turn ran on fake/fake-smart notice=yes` —— 裁判确实跑了、EV 规则确实升级了、真的切换了上线模型到 Smart 档，并且 `[shift-router]` 路由通知确实进入了模型请求（SPEC §13.1）；
 - 在 `e2e/legacy-config-overlay.yml` 下（**对齐前**配置：遗留旋钮处于旧默认值 + 已被移除的 `requireSmartModel` 键）结果相同 —— 覆盖的是**升级路径**，不只是全新安装；
 - 在 `e2e/orchestration-overlay.yml` 下结果相同 —— 使用插件的**默认**编排模式（`auto`），并挂载 web 专属的 `subagent-model-selection-settings` 行，即曾经导致启动失败的那个组合；
-- `shift-router` settings 命名空间能完成一次写入并读回，且 Host 模型目录确实广告出该部署配置的路由（`e2e/settings-probe.mjs`）；
-- **打包产物**安装（`npm pack` → tarball → 第二个 scratch profile）能带着插件启动，浏览器端被提供给 client 模块加载器，且 profile 里**没有**任何 `@deepseek-ai/*` 副本 —— 那里没有 devDependencies，因此"运行时导入了未向消费者声明的包"会在 e2e 失败，而不是在用户机器上失败。
+- `shift-router` settings 命名空间能完成一次写入并读回，且 Host 模型目录确实列出了该部署配置的路由（`e2e/settings-probe.mjs`）；
+- **打包产物**安装（`npm pack` → tarball → 第二个 scratch profile）能带着插件启动，浏览器端被提供给 client 模块加载器，且 profile 里**没有**任何 `@deepseek-ai/*` 副本 —— 那里没有 devDependencies，因此「运行时导入了未向消费者声明的包」会在 e2e 失败，而不是在用户机器上失败。
 
 它不会碰你真实的 `DSH_HOME`，跑完自行清理（加 `--keep` 可保留现场）。手工复现：
 
@@ -323,7 +327,7 @@ DSH_HOME=/tmp/scratch dsh --profile tmp --patch e2e/overlay.yml "design a migrat
 ## 另见
 
 - **[pi-shift-router](https://github.com/green-dalii/pi-shift-router)** —— 本插件所适配的上游项目：
-  同一套双层架构（LLM 裁判、回退链、指数退避故障转移、任务级编排），面向 `pi-coding-agent`。
+  同一套双档架构（LLM 裁判、回退链、指数退避故障转移、任务级编排），面向 `pi-coding-agent`。
   行为对齐与刻意不对齐之处记录在 [ALIGNMENT.md](ALIGNMENT.md)。
 - **[dsh-plugin-dev-skill](https://github.com/green-dalii/dsh-plugin-dev-skill)** —— 开发 DSH 插件的
   Agent 技能：工具（`defineTool`）、LLM 适配器、服务、事件、配置与打包，含 Cordis 心智模型与验证

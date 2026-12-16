@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the Trusted Publisher; there is no laptop `npm publish`), and guidelines 6–7 describe
   the current host contracts — the plugin-manager config slots and the dual model-catalog probe
   — instead of the 0.1.5-era ones.
+- Simplified Chinese README: restore the e2e section's opening paragraph, add the missing
+  `Worker delegation:` field to the `/router status` row, drop the duplicated throughput note,
+  and replace machine-translation artifacts ("advertises" → 列出/公布). Tier is now 档
+  throughout (gear presets are 挡位）, quotes are 「」, and the backoff ladder uses readable
+  time units. `docs/MODELS.zh-CN.md` links back to the Chinese README and both MODELS pages
+  cross-link; both READMEs state that the Chinese edition tracks the English reference.
 
 ## [0.9.1] - 2026-12-15
 

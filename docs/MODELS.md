@@ -1,3 +1,5 @@
+**English** · [简体中文](MODELS.zh-CN.md)
+
 # Choosing models
 
 The **runtime model catalog is the only source of truth for what a deployment can call**:

@@ -21,6 +21,8 @@ the table in [ROADMAP.md § Upstream alignment](ROADMAP.md#upstream-alignment), 
 [![Coverage](https://img.shields.io/badge/coverage-84.82%25%20lines-green)](https://github.com/green-dalii/dsh-shift-router/actions/workflows/ci.yml)
 [![DSH plugin](https://img.shields.io/badge/dsh--plugin-✅-green)](https://github.com/topics/dsh-plugin)
 
+<br>English is the reference edition; the Simplified Chinese edition is kept in sync.
+
 </div>
 
 Routine turns shouldn't cost flagship money. The turns that matter shouldn't be left to a cheap model.
