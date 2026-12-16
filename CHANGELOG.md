@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to the CI runs instead of the workflow file.
 - CHANGELOG: remove a stray duplicate `[Unreleased]` / `[0.9.1]` heading pair that
   sat between the 0.7.4 and 0.7.3 entries.
+- CONTRIBUTING: the release steps now match `publish.yml` (pushing the `v*` tag publishes
+  through the Trusted Publisher; there is no laptop `npm publish`), and guidelines 6–7 describe
+  the current host contracts — the plugin-manager config slots and the dual model-catalog probe
+  — instead of the 0.1.5-era ones.
 
 ## [0.9.1] - 2026-12-15
 
