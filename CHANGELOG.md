@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Community health: add `SECURITY.md` (private vulnerability reporting, supported-version
   policy), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), bug/feature issue forms and a PR
   checklist template, weekly Dependabot for npm and Actions, and an `.editorconfig`.
+- Discoverability: add a root `llms.txt` (one-paragraph summary, requirements, install, and
+  links to every document) and ship it in the package; tighten the npm description and add
+  search keywords (`deepseek`, `llm-cost-optimization`, `ai-agents`, `agent-orchestration`,
+  `model-selection`).
 
 ## [0.9.1] - 2026-12-15
 

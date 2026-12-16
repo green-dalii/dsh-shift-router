@@ -1,7 +1,7 @@
 {
   "name": "dsh-shift-router",
   "version": "0.9.1",
-  "description": "Two-tier model router for DeepSeek Harness: an LLM Judge sends each turn to the cheap Fast chain or the Smart chain by expected cost, with multi-model fallback chains, exponential-backoff failover, cache-aware switching and task-level orchestration. A DSH adaptation of pi-shift-router.",
+  "description": "Two-tier LLM router for DeepSeek Harness (DSH) plugins: a small Judge model sends each turn to a cheap Fast chain or the Smart chain by expected cost, with multi-model fallback, backoff failover and task orchestration.",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
@@ -13,7 +13,12 @@
     "multi-model-fallback",
     "exponential-backoff",
     "agent-failover",
-    "llm-judge"
+    "llm-judge",
+    "deepseek",
+    "llm-cost-optimization",
+    "ai-agents",
+    "agent-orchestration",
+    "model-selection"
   ],
   "license": "MIT",
   "homepage": "https://github.com/green-dalii/dsh-shift-router#readme",
@@ -53,6 +58,7 @@
     "CHANGELOG.md",
     "CONTRIBUTING.md",
     "LICENSE",
+    "llms.txt",
     "package.json",
     "cordis.patch.yml"
   ],

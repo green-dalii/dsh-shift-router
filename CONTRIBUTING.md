@@ -99,7 +99,8 @@ in the same commit.
 Community-health files sit outside the table: `SECURITY.md` owns vulnerability reporting,
 `CODE_OF_CONDUCT.md` owns behavior expectations, and the `.github/` templates own how issues and
 pull requests are filed. They describe how people participate, not what the software does — keep
-them free of user how-to and normative rules.
+them free of user how-to and normative rules. The root `llms.txt` is the machine-readable summary
+crawlers and answer engines read first; it may only repeat facts owned by the documents above.
 
 ## The DSH dev loop
 
