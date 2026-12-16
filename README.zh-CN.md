@@ -94,7 +94,7 @@ dsh plugin --profile web add dsh-shift-router
 
 ```sh
 npm pack      # 或下载 release 里的 tarball
-dsh plugin --profile web add ./dsh-shift-router-0.9.1.tgz
+dsh plugin --profile web add ./dsh-shift-router-0.9.2.tgz
 ```
 
 同样是预构建产物；无法访问 registry 时用这条。
@@ -102,7 +102,7 @@ dsh plugin --profile web add ./dsh-shift-router-0.9.1.tgz
 ### 从 git 安装
 
 ```sh
-dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.9.1
+dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.9.2
 ```
 
 git 安装拉到的是**源码而非构建产物**，因此由包的 `prepare` 脚本构建 `dist/`。pnpm ≥ 10 默认拒绝 git 依赖的 `prepare`——若第一次 `add` 失败，把 pnpm 打印的确切包键复制进 profile 的 `pnpm-workspace.yaml` 后重新执行：
@@ -112,7 +112,7 @@ allowBuilds:
   dsh-shift-router: true
 ```
 
-> 这等于允许该包的代码在安装时于你的机器上执行，且不在 agent 沙箱内。请锁定 tag 或 commit（`…#v0.9.1`、`…#<sha>`），避免后续 push 悄悄改变你实际运行的内容。
+> 这等于允许该包的代码在安装时于你的机器上执行，且不在 agent 沙箱内。请锁定 tag 或 commit（`…#v0.9.2`、`…#<sha>`），避免后续 push 悄悄改变你实际运行的内容。
 
 ### 从本地检出安装（开发用）
 
@@ -146,7 +146,7 @@ dsh plugin --profile <name> remove dsh-shift-router
 
 ### 回滚
 
-用同样的方式装回旧钉位（`dsh-shift-router@0.9.0`、`#v0.9.0`）。新版本写进配置存储的键会留在原地，旧版本不用的键就放着。注意：如果中间某个版本改过键的含义，回滚前先核对它的 CHANGELOG 条目。
+用同样的方式装回旧钉位（`dsh-shift-router@0.9.1`、`#v0.9.1`）。新版本写进配置存储的键会留在原地，旧版本不用的键就放着。注意：如果中间某个版本改过键的含义，回滚前先核对它的 CHANGELOG 条目。
 
 ## 配置
 

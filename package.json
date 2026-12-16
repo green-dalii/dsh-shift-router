@@ -1,6 +1,6 @@
 {
   "name": "dsh-shift-router",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Two-tier LLM router for DeepSeek Harness (DSH) plugins: a small Judge model sends each turn to a cheap Fast chain or the Smart chain by expected cost, with multi-model fallback, backoff failover and task orchestration.",
   "keywords": [
     "dsh-plugin",

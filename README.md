@@ -102,7 +102,7 @@ is nothing to authorize.
 
 ```sh
 npm pack      # or download the release tarball
-dsh plugin --profile web add ./dsh-shift-router-0.9.1.tgz
+dsh plugin --profile web add ./dsh-shift-router-0.9.2.tgz
 ```
 
 Prebuilt as well, and the option to reach for when a registry is not available.
@@ -110,7 +110,7 @@ Prebuilt as well, and the option to reach for when a registry is not available.
 ### From git
 
 ```sh
-dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.9.1
+dsh plugin --profile web add github:green-dalii/dsh-shift-router#v0.9.2
 ```
 
 A git install fetches **source, not artifacts**, so the package's `prepare`
@@ -124,7 +124,7 @@ allowBuilds:
 ```
 
 > This authorizes the package's code to execute on your machine at install time,
-> outside the agent sandbox. Pin a tag or commit (`…#v0.9.1`, `…#<sha>`) so a
+> outside the agent sandbox. Pin a tag or commit (`…#v0.9.2`, `…#<sha>`) so a
 > later push cannot change what you actually run.
 
 ### From a local checkout (development)
@@ -162,7 +162,7 @@ Then restart the profile. The plugin row and its settings-namespace entry go wit
 
 ### Roll back
 
-Install the previous pin the same way (`dsh-shift-router@0.9.0`, `#v0.9.0`). Keys written by a newer version stay in the settings store, unused by older builds.
+Install the previous pin the same way (`dsh-shift-router@0.9.1`, `#v0.9.1`). Keys written by a newer version stay in the settings store, unused by older builds.
 
 ## Configuration
 
