@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- README: fix the stale test count (536 tests in 27 files → 550 in 28, matching the
+  badge and the suite) and the v0.5.0 upgrade pointer (now the `[0.6.0]` section,
+  where the migration is documented). The DSH badge now states the floor
+  (`>=0.2.0-rc.2`) instead of a capped-looking range, and the coverage badge links
+  to the CI runs instead of the workflow file.
+- CHANGELOG: remove a stray duplicate `[Unreleased]` / `[0.9.1]` heading pair that
+  sat between the 0.7.4 and 0.7.3 entries.
+
 ## [0.9.1] - 2026-12-15
 
 Baseline: **the DSH compatibility gate becomes a floor, not a ceiling, and DSH
@@ -324,10 +334,6 @@ whose carrier is older than the library it needs.
   children of `node-addon-require-builtin@0.1.7`; an incremental `npm install`
   had left them out and npm from node 24 refuses that lockfile. The recovery
   order that keeps them is in ALIGNMENT §R15.10.
-
-## [Unreleased]
-
-## [0.9.1] - 2026-12-15
 
 ## [0.7.3] - 2026-10-06
 
