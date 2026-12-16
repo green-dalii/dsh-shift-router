@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cross-link; both READMEs state that the Chinese edition tracks the English reference.
 - ROADMAP: delete a duplicated "DSH 0.2.2 carrier support" row and refresh stale status
   claims (the R12 round heading, the e2e harness generation, the maintainer-desktop row).
+- README (both languages): add a table of contents, an at-a-glance fact table, prerequisites,
+  a Managing section (upgrade / uninstall / roll back), troubleshooting, and an FAQ; document
+  the desktop-app install path (the `desktop` profile is app-managed, so the CLI examples keep
+  targeting `web`); move Hot reload after the user-facing flow; and split the longest feature
+  bullets so they read in one pass. The decision-model bullet now matches in both languages
+  (measured 1.4–5.7 s locally, two of four verdicts would have died at the 5 s default), and
+  the judge-timeout row attributes its 1.4–6.6 s figure to upstream.
 
 ## [0.9.1] - 2026-12-15
 
