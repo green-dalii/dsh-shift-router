@@ -3,7 +3,8 @@
 # 模型选型
 
 **判定「这个部署实际能调哪些模型」的唯一事实来源是运行时模型目录**：
-`ctx.remote.session.modelCatalog()` —— 与 `/model` 选择器、设置卡片下拉框同源
+`ctx.remote.models.catalog()`（DSH 0.3.0；旧版 shell 暴露的是 `ctx.remote.session.modelCatalog()`）——
+与 `/model` 选择器、设置卡片下拉框同源
 （[SPEC §12.2](../SPEC.md#122-where-the-model-lists-come-from-normative)）。本页只讲**怎么选**，
 选的是目录里已经有的模型。内容会过时，所以下面每张表都带来源与抓取日期。
 
@@ -21,13 +22,13 @@ DSH 通过适配器解析每一个已配置的 Provider，目录就是这次解�
   解析出你 `settings.yaml` 里从未列过的模型 —— 显式列表是**覆盖**，不是清单。这也是「可用性以
   目录为准」而不是以任何手写表为准的原因。
 
-一个明确标注的例子：本项目开发机有四条 `llm-pi-ai` 路由 —— `command-code`（71 个显式模型）、
-`openrouter`（15 个免费）、`or`（1 个免费）、`minimax-cn`（无）。这是**某一个部署**的形态，
+一个明确标注的例子：本项目开发机有四条 `llm-pi-ai` 路由 —— `minimax-cn`（2 个显式模型）、
+`commandcode`（7 个）、`splash`（2 个本地模型）、`omlx`（1 个本地模型）。这是**某一个部署**的形态，
 不是推荐清单。
 
-> 来源：该部署 `$DSH_HOME/settings.yaml` 的 `llm-pi-ai.providers`，读取于 2026-09-21；
+> 来源：该部署 `~/.dsh/profiles/desktop/cordis.patch.yml` 的 `llm-pi-ai.providers`，读取于 2026-12-25；
 > 「内置 Provider 由已安装目录作答」这条规则来自官方 DSH Provider 指南
-> （`docs/user/guide/providers.zh.md`，抓取于 2026-09-21）。
+> （`docs/user/guide/providers.zh.md`，抓取于 2026-12-25）。
 
 ## 什么样的模型适合做 Fast
 
@@ -38,13 +39,14 @@ Fast 档承担大多数轮次，因此要同时满足三件事：**便宜、快�
 
 | 模型（OpenRouter 公布的 id） | 上下文 | 输入模态 | 价格 / 百万 token（入 → 出） |
 |---|---|---|---|
-| `qwen/qwen3.7-flash` | 1,000,000 | text、image、video | $0.03 → $0.13 |
-| `z-ai/glm-5.3-flash` | 1,310,720 | text、image、video | $0.09 → $0.30 |
-| `deepseek/deepseek-v4.1-flash` | 1,048,576 | text、image | $0.15 → $0.60 |
-| `openai/gpt-5.6-luna` | 1,050,000 | text、image、file | $0.20 → $1.20 |
+| `deepseek/deepseek-v4.1-flash-1214` | 1,048,576 | text、image | $0.013 → $0.21 |
+| `qwen/qwen4-35b-a3b` | 1,048,576 | text、image、video | $0.02 → $0.15 |
+| `tencent/hy4.1-flash` | 1,048,576 | text、image | $0.035 → $0.14 |
+| `mistralai/mistral-5-flash` | 1,048,576 | text、image | $0.084 → $0.24 |
 
-> 来源：`https://openrouter.ai/api/v1/models`，抓取于 2026-09-21。价格是该 API 的 per-token 字段
-> 乘以 10⁶；它们是 OpenRouter 的价格，不是你的 Provider 的价格。
+> 来源：`https://openrouter.ai/api/v1/models`，抓取于 2026-12-25。价格是该 API 的 per-token 字段
+> 乘以 10⁶；它们是 OpenRouter 的价格，不是你的 Provider 的价格。`deepseek-official` 路由的
+> `deepseek-flash` 与第一行是同一个模型（DeepSeek-V4.1-Flash-1214）。
 
 **裁判警告。** 因为裁判跑在 Fast 链上，**昂贵的 Fast 链会让每一轮都昂贵** —— 包括最终跑到 Smart 的
 轮次。把 Fast 档定价成旗舰档，等于把路由器变成成本**放大器**；想要强模型，请放进 Smart。
@@ -56,14 +58,18 @@ Smart 是升级目标：多步推理、大重构、陌生代码库，以及「�
 
 | 模型（OpenRouter 公布的 id） | 上下文 | 输入模态 | 价格 / 百万 token（入 → 出） |
 |---|---|---|---|
-| `anthropic/claude-opus-5` | 1,000,000 | text、image、file | $5.00 → $25.00 |
-| `openai/gpt-5.6-sol` | 1,050,000 | text、image、file | $2.00 → $10.00 |
-| `moonshotai/kimi-k3` | 1,048,576 | text、image、video | $1.70 → $8.50 |
-| `deepseek-official/deepseek-v4-pro` | 1,000,000 | text | *（按你的 Provider）* |
+| `anthropic/claude-opus-5.6` | 1,000,000 | text、image、file | $4.00 → $20.00 |
+| `openai/gpt-6.3-astra` | 1,050,000 | text、image、file、audio | $8.00 → $40.00 |
+| `google/gemini-4-neon` | 1,048,576 | text、image、video、audio、file | $3.00 → $15.00 |
+| `moonshotai/kimi-k3.1-pro` | 1,048,576 | text、image、video | $0.30 → $8.00 |
+| `deepseek-official/deepseek-v4-pro` | 1,048,576 | text | $0.66 → $1.98（非高峰） |
 
-> 来源：`https://openrouter.ai/api/v1/models`，抓取于 2026-09-21；`deepseek-official` 那一行来自 DSH 适配器自己的
-> `DEFAULT_MODELS`（`@deepseek-ai/dsh-llm-deepseek` 0.1.5-rc.2，`lib/index.js`），它为该模型声明了
-> id、1 M 上下文窗口，以及 `text`（**不含** image）。
+> 来源：`https://openrouter.ai/api/v1/models`，抓取于 2026-12-25；`deepseek-official` 那一行来自 DSH 适配器自己的
+> `DEFAULT_MODELS`（`@deepseek-ai/dsh-llm-deepseek` 0.3.0-rc.2，`lib/index.js`），它为该模型声明了
+> id、1,048,576 上下文窗口，以及 `text`（**不含** image）。它的价格是 DeepSeek 官方 API 对
+> `deepseek-v4-pro` 的标价（非高峰；高峰为 2 倍），来自
+> `https://api-docs.deepseek.com/quick_start/pricing`，抓取于 2026-12-25。同一页列出
+> `deepseek-flash` 为 $0.15 → $0.60（非高峰）。
 
 ## 两个档用一个 Provider 还是两个？
 
@@ -82,7 +88,7 @@ Smart 是升级目标：多步推理、大重构、陌生代码库，以及「�
 | 每一档都要最强 | 两个 Provider | 每档都能拿到你手上最强的模型 |
 | 接近限流上限 | 两个 Provider | 两个互相独立的限流池 |
 
-> 来源：SPEC §5（本仓库规范），读取于 2026-09-21；「一份账单 / 一份额度」那一列是选型建议，不是
+> 来源：SPEC §5（本仓库规范），读取于 2026-12-25；「一份账单 / 一份额度」那一列是选型建议，不是
 > DSH 的保证。
 
 ## 链内排序
@@ -97,7 +103,7 @@ Smart 是升级目标：多步推理、大重构、陌生代码库，以及「�
   「该 Provider 可达」的承诺。
 - **按你自己的证据排序。** 没见过某模型失败，就把它放在你见过失败的那个之后。
 
-> 来源：SPEC §8 与 §10（本仓库规范），读取于 2026-09-21。
+> 来源：SPEC §8 与 §10（本仓库规范），读取于 2026-12-25。
 
 ## 图片输入与声明的模态
 
@@ -109,13 +115,13 @@ cannot read "<path>" as an image: model "<model>" does not declare image input;
 switch to an image-capable model to read images
 ```
 
-> 来源：`@deepseek-ai/dsh-tool-fs` 0.1.5-rc.2，`lib/index.js`（`assertImageCapableRoute`），读取于
-> 2026-09-21。同一道门禁也存在于 `dsh-acp` 与 `dsh-mcp-client`。
+> 来源：`@deepseek-ai/dsh-tool-fs` 0.3.0-rc.2，`lib/index.js`（`assertImageCapableRoute`），读取于
+> 2026-12-25。同一道门禁也存在于 `dsh-acp` 与 `dsh-mcp-client`。
 
 所以，一个**确实**能接收图片的模型，在**路由**声明它能之前仍然会失败：
 
 - 声明是按模型做的，写在 Provider 配置里。pi-ai 的 Provider 用 **`input`**；直连 DeepSeek 适配器用
-  **`inputModalities`**（官方指南，2026-09-21）。
+  **`inputModalities`**（官方指南，2026-12-25）。
 - 省略或为空的 `input` 先继承已安装目录，再回退到路由的 `defaultInput`（默认 `[text]`）—— 它是
   **回退值而非覆盖值**，绝不会把目录模型本来就有的图片能力去掉。没有显式 `models` 列表的内置
   Provider，把逐模型覆盖写在 `modelOverrides` 下，以模型 id 为键。
@@ -127,23 +133,23 @@ switch to an image-capable model to read images
 
 | 家族 | 见过具备图片能力的 id | 见过纯文本的 id |
 |---|---|---|
-| Anthropic | `claude-opus-5`、`claude-sonnet-5` | — |
-| OpenAI | `gpt-5.6-sol`、`gpt-5.6-terra`、`gpt-5.6-luna` | — |
-| Google | `gemini-3.8-flash`、`gemini-3.7-flash`、`gemini-3.6-flash` | — |
-| Qwen | `qwen3.8-max`、`qwen3.8-flash`、`qwen3.8-27b`、`qwen3.7-flash`、`qwen3.7-plus` | `qwen3.8-2.4t-a95b` |
-| Z.ai（GLM） | `glm-5.3-flash`、`glm-5.3-flashx` | `glm-5.3` |
-| Moonshot | `kimi-k3` | — |
-| DeepSeek | `deepseek/deepseek-v4.1-flash`、`deepseek/deepseek-v4-flash-vision-exp`、`deepseek-flash` | `deepseek/deepseek-v4-pro`、`deepseek/deepseek-v4-flash`、`deepseek/deepseek-v4-pro-0813` |
+| Anthropic | `claude-opus-5.6`、`claude-sonnet-5.6`、`claude-haiku-5.5` | — |
+| OpenAI | `gpt-6.3-astra`、`gpt-6.2-sol`、`gpt-6.2-astra` | `gpt-6.2-cyber` |
+| Google | `gemini-4-neon`、`gemini-4-hydrogen`、`gemini-helium` | — |
+| Qwen | `qwen4-max`、`qwen4-35b-a3b` | `qwen3.8-2.4t-a95b` |
+| Z.ai（GLM） | `glm-5.4`、`glm-5.3-flash` | `glm-5.3`、`glm-5.3-prime` |
+| Moonshot | `kimi-k3.1-pro` | — |
+| DeepSeek | `deepseek/deepseek-v4.1-flash-1214`、`deepseek-flash` | `deepseek/deepseek-v4-pro`、`deepseek-v4-pro` |
 
-> 来源：`https://openrouter.ai/api/v1/models`，抓取于 2026-09-21（逐模型
+> 来源：`https://openrouter.ai/api/v1/models`，抓取于 2026-12-25（逐模型
 > `architecture.input_modalities`）；不带前缀的 `deepseek-*` id 及其模态来自 `deepseek-official`
-> 路由自身的 `DEFAULT_MODELS`（`@deepseek-ai/dsh-llm-deepseek` 0.1.5-rc.2）。此外，`claude-sonnet-5`、
-> `gpt-5.6-*`、`kimi-k3`、`MiniMax-M3`、`Qwen/Qwen3.8-*`、`xai/grok-4.6` 已在某个部署的
-> `settings.yaml`（2026-09-21）中被确认声明为图片模型 —— 那是例子，不是清单。
+> 路由自身的 `DEFAULT_MODELS`（`@deepseek-ai/dsh-llm-deepseek` 0.3.0-rc.2）。此外，`MiniMax-M3.1-Flash`、
+> `MiniMax-M4`、`deepseek/deepseek-v4.1-flash`、`meta/muse-ember-1.1` 与本地 `Swift-Qwen4-35B-A3B`
+> 已在某个部署的 `cordis.patch.yml`（2026-12-25）中被确认声明为图片模型 —— 那是例子，不是清单。
 
 **不要按家族推断。** `glm-5.3` 是纯文本，而它的 `-flash` 兄弟收图片与视频；`qwen3.8-2.4t-a95b`
-是纯文本，同代其它 3.8 模型却不是；而在 `deepseek-official` 路由上，名字**听起来更新**的
-`deepseek-v4-pro` 是纯文本，`deepseek-flash` 反而不是。
+是纯文本，同代其它 3.8 模型却不是；`gpt-6.2-cyber` 是纯文本，`gpt-6.2-sol` 不是；而在
+`deepseek-official` 路由上，`deepseek-v4-pro` 是纯文本，`deepseek-flash` 反而不是。
 
 ## 一个可照抄的双档配置
 
@@ -160,7 +166,6 @@ switch to an image-capable model to read images
       fast:
         models:
           - { provider: deepseek-official, model: deepseek-flash, priority: 1 }
-          - { provider: deepseek-official, model: deepseek-v4-flash, priority: 2 }
       smart:
         models:
           - { provider: deepseek-official, model: deepseek-v4-pro, priority: 1 }
@@ -176,9 +181,6 @@ shift-router:
         - provider: deepseek-official
           model: deepseek-flash
           priority: 1
-        - provider: deepseek-official
-          model: deepseek-v4-flash
-          priority: 2
     smart:
       models:
         - provider: deepseek-official
@@ -186,15 +188,13 @@ shift-router:
           priority: 1
 ```
 
-为什么是这个形状：Fast 主项是适配器里支持图片的 Fast 模型，这样截图类工作能留在 Fast 上完成；回退项是
-**另一个模型 id**（纯文本兄弟模型，所以链不是空操作）；Smart 则升级到推理模型。这与
-[README](../README.md) 演示的 Fast/Smart 组合一致。如果你把 Fast 链换成旗舰模型，那么**每一次裁判
-调用**都会按旗舰价格计费 —— 见上面「什么样的模型适合做 Fast」。
+为什么是这个形状：Fast 主项是适配器里支持图片的 Fast 模型，这样截图类工作能留在 Fast 上完成；
+Smart 则升级到推理模型。官方路由只列出这两个 id，所以这个例子没有回退项。想要一条能扛住 429 的
+Fast 链，就从另一个 Provider 加一个 —— 例如 OpenRouter 上的 `qwen/qwen4-35b-a3b`。
 
-> 来源：这四个 `deepseek-official` id 及其声明的模态来自 `@deepseek-ai/dsh-llm-deepseek` 0.1.5-rc.2
-> 的 `DEFAULT_MODELS`（`lib/index.js`），读取于 2026-09-21；链的顺序与 [README](../README.md)
-> 的示例一致。该路由的价格取决于你自己的 Provider 与
-> 凭据，本页刻意不做断言。
+> 来源：这两个 `deepseek-official` id 及其声明的模态来自 `@deepseek-ai/dsh-llm-deepseek` 0.3.0-rc.2
+> 的 `DEFAULT_MODELS`（`lib/index.js`），读取于 2026-12-25。官方标价见上面的 Smart 表；你的
+> Provider 价格可能不同。
 
 ## 如何验证一档真的能解析
 
@@ -210,20 +210,21 @@ shift-router:
 如果某一档始终为空，路由器会**保持原位**而不是猜测；空链或惰性链在第 1、2 步就能看见，而不必等到
 路由行为异常才发现。
 
-> 来源：SPEC §11–§13.1 与本仓库 [README §安装](../README.zh-CN.md#安装)，读取于 2026-09-21。
+> 来源：SPEC §11–§13.1 与本仓库 [README §安装](../README.zh-CN.md#安装)，读取于 2026-12-25。
 
 ## 来源
 
-以上所有内容都可追溯到下列来源，全部抓取或读取于 **2026-09-21**：
+以上所有内容都可追溯到下列来源，全部抓取或读取于 **2026-12-25**：
 
 | # | 来源 | 它确立了什么 |
 |---|---|---|
-| 1 | `@deepseek-ai/dsh-llm-deepseek` 0.1.5-rc.2 的 `lib/index.js`（`DEFAULT_MODELS`、`DEFAULT_CONTEXT_WINDOW`） | `deepseek-official` 路由的真实 id、1 M 上下文窗口、声明的模态 |
-| 2 | 某个真实部署的 `$DSH_HOME/settings.yaml`（`llm-pi-ai.providers`）—— 例子，不是清单 | 该部署声明了哪些 id、它们的 `contextWindow`、以及哪些带 `input: [text, image]` |
+| 1 | `@deepseek-ai/dsh-llm-deepseek` 0.3.0-rc.2 的 `lib/index.js`（`DEFAULT_MODELS`、`DEFAULT_CONTEXT_WINDOW`） | `deepseek-official` 路由的真实 id、1,048,576 上下文窗口、声明的模态 |
+| 2 | 某个真实部署的 `~/.dsh/profiles/desktop/cordis.patch.yml`（`llm-pi-ai.providers`）—— 例子，不是清单 | 该部署声明了哪些 id、它们的 `contextWindow`、以及哪些带 `input: [text, image]` |
 | 3 | `https://openrouter.ai/api/v1/models` | 跨 Provider 的实时目录：id、`context_length`、`architecture.input_modalities`、`pricing` |
 | 4 | `https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/docs/user/guide/providers.zh.md`（英文版 `providers.md`） | DSH 自己的说法：内置 Provider 由已安装目录作答；`input` 与 `inputModalities` 之别；继承与 `defaultInput`；「是断言不是检查」 |
-| 5 | `@deepseek-ai/dsh-tool-fs` 0.1.5-rc.2 的 `lib/index.js`（`assertImageCapableRoute`） | 图片能力被拒绝时的确切文案，以及它解析的是哪条路由 |
-| 6 | 本仓库：[SPEC](../SPEC.md) §3、§5、§6.4、§8、§10、§11、§12.2、§12.3、§13.1 与 [README](../README.md) | 路由器自身的规范行为；这里只链接，不复述 |
+| 5 | `@deepseek-ai/dsh-tool-fs` 0.3.0-rc.2 的 `lib/index.js`（`assertImageCapableRoute`） | 图片能力被拒绝时的确切文案，以及它解析的是哪条路由 |
+| 6 | `https://api-docs.deepseek.com/quick_start/pricing` | DeepSeek 官方 API 标价与模型版本 |
+| 7 | 本仓库：[SPEC](../SPEC.md) §3、§5、§6.4、§8、§10、§11、§12.2、§12.3、§13.1 与 [README](../README.md) | 路由器自身的规范行为；这里只链接，不复述 |
 
-以下内容**刻意不写**，因为没有任何抓取到的来源支持：`deepseek-official` 的逐模型价格、延迟/吞吐
-排名，以及任何「最佳模型」结论。请改读你自己的目录。
+以下内容**刻意不写**，因为没有任何抓取到的来源支持：延迟/吞吐排名，以及任何「最佳模型」结论。
+请改读你自己的目录。

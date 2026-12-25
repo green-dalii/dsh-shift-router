@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- README (both languages): a tighter hero and feature list, a new Quick start and
+  Contributing section, and the Architecture section folded into Contributing. Add
+  npm download badges (monthly and total), a CI badge and a GitHub stars badge. The
+  demo now uses the December 2026 line-up (`deepseek-flash`, `claude-opus-5.6`,
+  `qwen4-35b-a3b`) instead of the retired `deepseek-v4-flash`.
+- `docs/MODELS*.md`: refresh the model tables to the December 2026 line-up
+  (DeepSeek-V4.1-Flash-1214, Claude Opus 5.6, GPT-6.3 Astra, Gemini 4 Neon,
+  Kimi K3.1 Pro, Qwen4, GLM 5.4), the DSH 0.3.0-rc.2 `deepseek-official` catalog
+  (two ids: `deepseek-flash`, `deepseek-v4-pro`), the official DeepSeek API prices,
+  and the development-machine example. Dates move to 2026-12-25. The worked example
+  no longer claims to be the one the README shows.
+
 ## [0.9.2] - 2026-12-16
 
 ### Documentation

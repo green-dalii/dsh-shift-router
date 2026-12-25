@@ -3,10 +3,11 @@
 # Choosing models
 
 The **runtime model catalog is the only source of truth for what a deployment can call**:
-`ctx.remote.session.modelCatalog()` — the same catalog the `/model` selector and the settings
-card's dropdowns read ([SPEC §12.2](../SPEC.md#122-where-the-model-lists-come-from-normative)).
-This page is *guidance for choosing* among the models that catalog already offers. It can age,
-which is why every table below carries its source and retrieval date.
+`ctx.remote.models.catalog()` (DSH 0.3.0; older shells expose `ctx.remote.session.modelCatalog()`) —
+the same catalog the `/model` selector and the settings card's dropdowns read
+([SPEC §12.2](../SPEC.md#122-where-the-model-lists-come-from-normative)). This page is *guidance for
+choosing* among the models that catalog already offers. It can age, which is why every table below
+carries its source and retrieval date.
 
 One consequence, before anything else: **nothing here overrides your deployment.** A model this page
 names but your catalog does not advertise is a fact about this page, not about your deployment.
@@ -24,13 +25,14 @@ projection. Two habits follow:
   the explicit list is an override, not the inventory. This is also why the catalog is authoritative
   for availability rather than any hand-written table.
 
-A labelled example: this project's development machine has four `llm-pi-ai` routes — `command-code`
-(71 explicit models), `openrouter` (15 free), `or` (1 free), `minimax-cn` (none). One deployment's
-shape, not a recommendation.
+A labelled example: this project's development machine has four `llm-pi-ai` routes — `minimax-cn`
+(2 explicit models), `commandcode` (7), `splash` (2 local models), `omlx` (1 local model). One
+deployment's shape, not a recommendation.
 
-> Source: `llm-pi-ai.providers` in that deployment's `$DSH_HOME/settings.yaml`, read 2026-09-21; the
-> "built-in providers answer from the installed catalog" rule is the official DSH provider guide
-> (`docs/user/guide/providers.md`, fetched 2026-09-21).
+> Source: `llm-pi-ai.providers` in that deployment's
+> `~/.dsh/profiles/desktop/cordis.patch.yml`, read 2026-12-25; the "built-in providers answer from
+> the installed catalog" rule is the official DSH provider guide
+> (`docs/user/guide/providers.md`, fetched 2026-12-25).
 
 ## What makes a good Fast model
 
@@ -42,13 +44,15 @@ your working set, and one that accepts images if anyone pastes screenshots.
 
 | Model (as advertised by OpenRouter) | Context | Input modalities | Price / 1M tokens (in → out) |
 |---|---|---|---|
-| `qwen/qwen3.7-flash` | 1,000,000 | text, image, video | $0.03 → $0.13 |
-| `z-ai/glm-5.3-flash` | 1,310,720 | text, image, video | $0.09 → $0.30 |
-| `deepseek/deepseek-v4.1-flash` | 1,048,576 | text, image | $0.15 → $0.60 |
-| `openai/gpt-5.6-luna` | 1,050,000 | text, image, file | $0.20 → $1.20 |
+| `deepseek/deepseek-v4.1-flash-1214` | 1,048,576 | text, image | $0.013 → $0.21 |
+| `qwen/qwen4-35b-a3b` | 1,048,576 | text, image, video | $0.02 → $0.15 |
+| `tencent/hy4.1-flash` | 1,048,576 | text, image | $0.035 → $0.14 |
+| `mistralai/mistral-5-flash` | 1,048,576 | text, image | $0.084 → $0.24 |
 
-> Source: `https://openrouter.ai/api/v1/models`, retrieved 2026-09-21. Prices are that API's
-> per-token fields multiplied by 10⁶; they are OpenRouter's, not your provider's.
+> Source: `https://openrouter.ai/api/v1/models`, retrieved 2026-12-25. Prices are that API's
+> per-token fields multiplied by 10⁶; they are OpenRouter's, not your provider's. The
+> `deepseek-official` route's `deepseek-flash` is the same model as the first row
+> (DeepSeek-V4.1-Flash-1214).
 
 **The Judge warning.** Because the Judge classifies on the Fast chain, an expensive Fast chain makes
 every turn expensive — including turns that end up on Smart. A Fast tier priced like a flagship turns
@@ -62,14 +66,18 @@ because the tier is used deliberately ([SPEC §3](../SPEC.md#3-ev-economics-norm
 
 | Model (as advertised by OpenRouter) | Context | Input modalities | Price / 1M tokens (in → out) |
 |---|---|---|---|
-| `anthropic/claude-opus-5` | 1,000,000 | text, image, file | $5.00 → $25.00 |
-| `openai/gpt-5.6-sol` | 1,050,000 | text, image, file | $2.00 → $10.00 |
-| `moonshotai/kimi-k3` | 1,048,576 | text, image, video | $1.70 → $8.50 |
-| `deepseek-official/deepseek-v4-pro` | 1,000,000 | text | *(your provider's)* |
+| `anthropic/claude-opus-5.6` | 1,000,000 | text, image, file | $4.00 → $20.00 |
+| `openai/gpt-6.3-astra` | 1,050,000 | text, image, file, audio | $8.00 → $40.00 |
+| `google/gemini-4-neon` | 1,048,576 | text, image, video, audio, file | $3.00 → $15.00 |
+| `moonshotai/kimi-k3.1-pro` | 1,048,576 | text, image, video | $0.30 → $8.00 |
+| `deepseek-official/deepseek-v4-pro` | 1,048,576 | text | $0.66 → $1.98 (off-peak) |
 
-> Source: `https://openrouter.ai/api/v1/models`, retrieved 2026-09-21; the `deepseek-official` row is the DSH adapter's own
-> `DEFAULT_MODELS` entry (`@deepseek-ai/dsh-llm-deepseek` 0.1.5-rc.2, `lib/index.js`), which declares
-> the id, the 1 M context window and `text` — no image — for that model.
+> Source: `https://openrouter.ai/api/v1/models`, retrieved 2026-12-25; the `deepseek-official` row
+> is the DSH adapter's own `DEFAULT_MODELS` entry (`@deepseek-ai/dsh-llm-deepseek` 0.3.0-rc.2,
+> `lib/index.js`), which declares the id, the 1,048,576 context window and `text` — no image — for
+> that model. Its price is the official DeepSeek API list price for `deepseek-v4-pro` (off-peak;
+> peak is 2×), from `https://api-docs.deepseek.com/quick_start/pricing`, fetched 2026-12-25. The
+> same page lists `deepseek-flash` at $0.15 → $0.60 (off-peak).
 
 ## One provider or two?
 
@@ -91,7 +99,7 @@ switching costs whatever the models cost.
 | need best-of-breed per tier | two providers | each tier gets the strongest model available to you |
 | are near a rate limit | two providers | two independent limit pools |
 
-> Source: SPEC §5 (normative, this repository), read 2026-09-21; the "one bill / one quota" column is
+> Source: SPEC §5 (normative, this repository), read 2026-12-25; the "one bill / one quota" column is
 > planning guidance, not a DSH guarantee.
 
 ## Ordering a chain
@@ -107,7 +115,7 @@ and the tier re-resolves to the next one, so the chain is what keeps a turn aliv
   exercised; every entry is also a promise that its provider is reachable.
 - **Order by your own evidence.** If you have not watched a model fail, put it behind one you have.
 
-> Source: SPEC §8 and §10 (normative, this repository), read 2026-09-21.
+> Source: SPEC §8 and §10 (normative, this repository), read 2026-12-25.
 
 ## Image input and declared modalities
 
@@ -119,13 +127,13 @@ cannot read "<path>" as an image: model "<model>" does not declare image input;
 switch to an image-capable model to read images
 ```
 
-> Source: `@deepseek-ai/dsh-tool-fs` 0.1.5-rc.2, `lib/index.js` (`assertImageCapableRoute`), read
-> 2026-09-21. The same gate exists in `dsh-acp` and `dsh-mcp-client`.
+> Source: `@deepseek-ai/dsh-tool-fs` 0.3.0-rc.2, `lib/index.js` (`assertImageCapableRoute`), read
+> 2026-12-25. The same gate exists in `dsh-acp` and `dsh-mcp-client`.
 
 So a model that can genuinely accept images still fails until the *route* says it can:
 
 - The declaration is per model, in the provider's config. pi-ai providers use **`input`**;
-  the direct DeepSeek adapter uses **`inputModalities`** (official guide, 2026-09-21).
+  the direct DeepSeek adapter uses **`inputModalities`** (official guide, 2026-12-25).
 - An omitted or empty `input` inherits the installed catalog, then the route's `defaultInput`
   (default `[text]`) — a **fallback, not an override**, so it never strips capability a catalog
   model already has. Built-in providers without an explicit `models` list take per-model overrides
@@ -140,24 +148,25 @@ Verified examples, and two traps:
 
 | Family | Image-capable ids seen | Text-only ids seen |
 |---|---|---|
-| Anthropic | `claude-opus-5`, `claude-sonnet-5` | — |
-| OpenAI | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | — |
-| Google | `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash` | — |
-| Qwen | `qwen3.8-max`, `qwen3.8-flash`, `qwen3.8-27b`, `qwen3.7-flash`, `qwen3.7-plus` | `qwen3.8-2.4t-a95b` |
-| Z.ai (GLM) | `glm-5.3-flash`, `glm-5.3-flashx` | `glm-5.3` |
-| Moonshot | `kimi-k3` | — |
-| DeepSeek | `deepseek/deepseek-v4.1-flash`, `deepseek/deepseek-v4-flash-vision-exp`, `deepseek-flash` | `deepseek/deepseek-v4-pro`, `deepseek/deepseek-v4-flash`, `deepseek/deepseek-v4-pro-0813` |
+| Anthropic | `claude-opus-5.6`, `claude-sonnet-5.6`, `claude-haiku-5.5` | — |
+| OpenAI | `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra` | `gpt-6.2-cyber` |
+| Google | `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-helium` | — |
+| Qwen | `qwen4-max`, `qwen4-35b-a3b` | `qwen3.8-2.4t-a95b` |
+| Z.ai (GLM) | `glm-5.4`, `glm-5.3-flash` | `glm-5.3`, `glm-5.3-prime` |
+| Moonshot | `kimi-k3.1-pro` | — |
+| DeepSeek | `deepseek/deepseek-v4.1-flash-1214`, `deepseek-flash` | `deepseek/deepseek-v4-pro`, `deepseek-v4-pro` |
 
-> Source: `https://openrouter.ai/api/v1/models`, retrieved 2026-09-21 (per-model
+> Source: `https://openrouter.ai/api/v1/models`, retrieved 2026-12-25 (per-model
 > `architecture.input_modalities`); the `deepseek-*` (unqualified) ids and their modalities are the
-> `deepseek-official` route's own `DEFAULT_MODELS` in `@deepseek-ai/dsh-llm-deepseek` 0.1.5-rc.2.
-> `claude-sonnet-5`, `gpt-5.6-*`, `kimi-k3`, `MiniMax-M3`, `Qwen/Qwen3.8-*` and `xai/grok-4.6` were
-> additionally confirmed as declared image models in one deployment's `settings.yaml` (2026-09-21) —
-> an example, not an inventory.
+> `deepseek-official` route's own `DEFAULT_MODELS` in `@deepseek-ai/dsh-llm-deepseek` 0.3.0-rc.2.
+> `MiniMax-M3.1-Flash`, `MiniMax-M4`, `deepseek/deepseek-v4.1-flash`, `meta/muse-ember-1.1` and
+> the local `Swift-Qwen4-35B-A3B` were additionally confirmed as declared image models in one
+> deployment's `cordis.patch.yml` (2026-12-25) — an example, not an inventory.
 
 **Do not assume a family.** `glm-5.3` is text-only while its `-flash` sibling takes images and video;
-`qwen3.8-2.4t-a95b` is text-only while other 3.8 models are not; and on the `deepseek-official` route
-the *newest-sounding* id (`deepseek-v4-pro`) is text-only while `deepseek-flash` is not.
+`qwen3.8-2.4t-a95b` is text-only while other 3.8 models are not; `gpt-6.2-cyber` is text-only while
+`gpt-6.2-sol` is not; and on the `deepseek-official` route `deepseek-v4-pro` is text-only while
+`deepseek-flash` is not.
 
 ## A worked two-tier configuration
 
@@ -174,7 +183,6 @@ As a profile patch row in `~/.dsh/profiles/web/cordis.patch.yml` (a patch row **
       fast:
         models:
           - { provider: deepseek-official, model: deepseek-flash, priority: 1 }
-          - { provider: deepseek-official, model: deepseek-v4-flash, priority: 2 }
       smart:
         models:
           - { provider: deepseek-official, model: deepseek-v4-pro, priority: 1 }
@@ -190,9 +198,6 @@ shift-router:
         - provider: deepseek-official
           model: deepseek-flash
           priority: 1
-        - provider: deepseek-official
-          model: deepseek-v4-flash
-          priority: 2
     smart:
       models:
         - provider: deepseek-official
@@ -201,15 +206,13 @@ shift-router:
 ```
 
 Why this shape: the Fast primary is the adapter's image-capable Fast model, so screenshot work stays
-on Fast; the fallback is a **different model id** (a text-only sibling, so the chain is not a no-op);
-Smart escalates to the reasoning model. This is the same Fast/Smart pair the
-[README](../README.md) illustrates. If your Fast chain were a frontier model instead, every Judge
-call would bill at frontier prices — see "What makes a good Fast model" above.
+on Fast; Smart escalates to the reasoning model. The official route lists only these two ids, so
+this example has no fallback. Add one from another provider if you want a Fast chain that survives
+a 429 — for example `qwen/qwen4-35b-a3b` on OpenRouter.
 
-> Source: the four `deepseek-official` ids and their declared modalities are `DEFAULT_MODELS` in
-> `@deepseek-ai/dsh-llm-deepseek` 0.1.5-rc.2 (`lib/index.js`), read 2026-09-21; the chain order
-> matches the worked example in [README](../README.md). Prices for that route
-> come from your own provider/credentials and are deliberately not asserted here.
+> Source: the two `deepseek-official` ids and their declared modalities are `DEFAULT_MODELS` in
+> `@deepseek-ai/dsh-llm-deepseek` 0.3.0-rc.2 (`lib/index.js`), read 2026-12-25. The official list
+> price is in the Smart table above; your provider's price may differ.
 
 ## Verifying a tier resolves
 
@@ -226,20 +229,21 @@ call would bill at frontier prices — see "What makes a good Fast model" above.
 If a tier stays empty, the router holds position instead of guessing; an empty or inert chain is
 visible in steps 1 and 2 rather than only in routing behaviour.
 
-> Source: SPEC §11–§13.1 and [README §Install](../README.md#install), this repository, read 2026-09-21.
+> Source: SPEC §11–§13.1 and [README §Install](../README.md#install), this repository, read 2026-12-25.
 
 ## Sources
 
-Everything above is traceable to one of these, all fetched or read on **2026-09-21**:
+Everything above is traceable to one of these, all fetched or read on **2026-12-25**:
 
 | # | Source | What it establishes |
 |---|---|---|
-| 1 | `@deepseek-ai/dsh-llm-deepseek` 0.1.5-rc.2, `lib/index.js` (`DEFAULT_MODELS`, `DEFAULT_CONTEXT_WINDOW`) | the `deepseek-official` route's real ids, 1 M context window, declared modalities |
-| 2 | one deployment's `$DSH_HOME/settings.yaml` (`llm-pi-ai.providers`) — an example, not an inventory | which ids one real deployment declares, their `contextWindow`, and which carry `input: [text, image]` |
+| 1 | `@deepseek-ai/dsh-llm-deepseek` 0.3.0-rc.2, `lib/index.js` (`DEFAULT_MODELS`, `DEFAULT_CONTEXT_WINDOW`) | the `deepseek-official` route's real ids, 1,048,576 context window, declared modalities |
+| 2 | one deployment's `~/.dsh/profiles/desktop/cordis.patch.yml` (`llm-pi-ai.providers`) — an example, not an inventory | which ids one real deployment declares, their `contextWindow`, and which carry `input: [text, image]` |
 | 3 | `https://openrouter.ai/api/v1/models` | cross-provider live catalog: ids, `context_length`, `architecture.input_modalities`, `pricing` |
 | 4 | `https://raw.githubusercontent.com/deepseek-ai/deepseek-harness/master/docs/user/guide/providers.md` (and `…providers.zh.md`) | DSH's own framing: built-in providers answer from the installed catalog; `input` vs `inputModalities`; inheritance and `defaultInput`; "assertion, not a check" |
-| 5 | `@deepseek-ai/dsh-tool-fs` 0.1.5-rc.2, `lib/index.js` (`assertImageCapableRoute`) | the exact image-capability refusal and the route it resolves |
-| 6 | this repository: [SPEC](../SPEC.md) §3, §5, §6.4, §8, §10, §11, §12.2, §12.3, §13.1 and [README](../README.md) | the router's own normative behaviour; linked rather than restated |
+| 5 | `@deepseek-ai/dsh-tool-fs` 0.3.0-rc.2, `lib/index.js` (`assertImageCapableRoute`) | the exact image-capability refusal and the route it resolves |
+| 6 | `https://api-docs.deepseek.com/quick_start/pricing` | the official DeepSeek API list prices and model versions |
+| 7 | this repository: [SPEC](../SPEC.md) §3, §5, §6.4, §8, §10, §11, §12.2, §12.3, §13.1 and [README](../README.md) | the router's own normative behaviour; linked rather than restated |
 
-Deliberately **not** stated, because no fetched source supports it: `deepseek-official` prices,
-latency/throughput rankings, and any "best model" verdict. Read your own catalog instead.
+Deliberately **not** stated, because no fetched source supports it: latency/throughput rankings and
+any "best model" verdict. Read your own catalog instead.
