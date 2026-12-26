@@ -20,10 +20,11 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // Vitest 4 removed `poolOptions.threads.singleThread`. The documented
+    // replacement for that single non-isolated worker is the pair below.
     pool: 'threads',
-    poolOptions: {
-      threads: { singleThread: true },
-    },
+    maxWorkers: 1,
+    isolate: false,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'text-summary'],
@@ -51,12 +52,14 @@ export default defineConfig({
         'src/subagents-types.ts',
       ],
       thresholds: {
-        // Floor over all shipping source: pinned at today's measurement so it
-        // cannot silently regress. Raise it when you raise the coverage.
-        statements: 81,
-        lines: 81,
-        functions: 80,
-        branches: 86,
+        // Floor over all shipping source: pinned at the 2026-12-26 measurement
+        // so it cannot silently regress. Vitest 5's AST-aware V8 remapping
+        // counts fewer executable statements than v2 (2170 vs 4157), so the
+        // floor was recalibrated from 81/81/80/86.
+        statements: 77,
+        lines: 78,
+        functions: 77,
+        branches: 74,
         // The decision core carries upstream's release-gate bar (≥90
         // statements/lines, ≥85 branches). `functions` is 85 rather than
         // upstream's 90 because `router.ts` sits at 86.95 — that gap is named in

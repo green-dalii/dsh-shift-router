@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Toolchain (Dependabot batch, 2026-12-26): GitHub Actions move to
+  `actions/checkout@v7`, `actions/setup-node@v7` and `pnpm/action-setup@v6`;
+  `tsdown` moves 0.22.14 → 0.23.12 (lock re-resolve; rolldown 1.6.0) and
+  `typescript` 5.9.3 → 7.1.2.
+  `vitest` and `@vitest/coverage-v8` move together from 2.1.9 to 5.1.2 — the
+  two single-package PRs failed `npm ci` on a peer-dependency conflict.
+  `vitest.config.ts` replaces the removed `poolOptions.threads.singleThread`
+  with `maxWorkers: 1` + `isolate: false`, and recalibrates the coverage
+  floor (statements 81→77, lines 81→78, functions 80→77, branches 86→74)
+  for Vitest 5's AST-aware V8 remapping, which counts 2170 statements where
+  v2 counted 4157. The decision-core bar is unchanged. 550 tests pass.
+  The README coverage badge now reads 78.99% lines (yellow).
+
 ### Documentation
 
 - README (both languages): a tighter hero and feature list, a new Quick start and

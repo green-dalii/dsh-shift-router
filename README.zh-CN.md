@@ -14,7 +14,7 @@
 [![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.0--rc.2-blue)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%5E22.19%20%7C%7C%20%3E%3D24-green)](https://nodejs.org)
 [![Tests](https://img.shields.io/badge/tests-550%20passing-brightgreen)](#开发)
-[![Coverage](https://img.shields.io/badge/coverage-84.82%25%20lines-green)](https://github.com/green-dalii/dsh-shift-router/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/badge/coverage-78.99%25%20lines-yellow)](https://github.com/green-dalii/dsh-shift-router/actions/workflows/ci.yml)
 [![DSH plugin](https://img.shields.io/badge/dsh--plugin-✅-green)](https://github.com/topics/dsh-plugin)
 [![GitHub stars](https://img.shields.io/github/stars/green-dalii/dsh-shift-router?logo=github)](https://github.com/green-dalii/dsh-shift-router/stargazers)
 
