@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for Vitest 5's AST-aware V8 remapping, which counts 2170 statements where
   v2 counted 4157. The decision-core bar is unchanged. 550 tests pass.
   The README coverage badge now reads 78.99% lines (yellow).
+- DSH development baseline: the lockfile re-resolve in the same batch lifted the
+  `@deepseek-ai/dsh-*` devDependency family from 0.3.0-rc.2 to 0.3.0-rc.5. The
+  20 direct devDependency ranges now declare `^0.3.0-rc.5`, and the CI e2e pin
+  follows. Upstream rc.2→rc.5 changes are app-level (CUA default, optional
+  `description` for Bash/pwsh); plugin source is unchanged, and typecheck,
+  build and 550 tests pass on rc.5 (ALIGNMENT §R20).
 
 ### Documentation
 
