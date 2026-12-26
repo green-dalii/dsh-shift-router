@@ -1791,6 +1791,42 @@ registry 上发布，`createSnapshotStore` 签名未变。插件因此不需要�
 的门禁语义与「上游发版不需插件发版」目标一致；linked 场景靠开发基线与宿主同代对齐（都已是 0.3.0-rc.2），
 realpath 解析到的副本不再是旧代。
 
+## R20 轮 — DSH 0.3.0-rc.5 开发基线（2026-12-26）
+
+### R20.1 起因：单个 `@deepseek-ai/dsh-llm` 的 Dependabot PR 无法成立
+
+Dependabot #23 只把 `package-lock.json` 里的 `@deepseek-ai/dsh-llm` 从 0.3.0-rc.2 改为
+0.3.0-rc.4。两条 Node 线的 `npm ci` 都失败：
+
+    npm error `npm ci` can only install packages when your package.json and package-lock.json or npm-shrinkwrap.json are in sync.
+    npm error Invalid: lock file's @deepseek-ai/dsh-llm@0.3.0-rc.4 does not satisfy @deepseek-ai/dsh-llm@0.3.0-rc.2
+
+根因：0.3.0-rc.2 家族在 `peerDependencies` 里把 `@deepseek-ai/dsh-llm` 钉在精确的
+`0.3.0-rc.2`（`node_modules/@deepseek-ai/dsh-agent` 等 20 个包）。一个包不能单独换代。
+
+### R20.2 协调升级的结果
+
+工具链整理 PR #26 重新生成 `package-lock.json` 时，`^0.3.0-rc.2` 的 caret 范围把整个
+`@deepseek-ai/dsh-*` 家族解析到 **0.3.0-rc.5**（比 #23 的 rc.4 新；与维护者桌面载体
+0.3.0-rc.5 同代）。本轮把 20 个直接 devDependency 的范围改为 `^0.3.0-rc.5`，并把
+`.github/workflows/ci.yml` 的 e2e pin 从 0.3.0-rc.2 改为 0.3.0-rc.5。Dependabot 以
+「@deepseek-ai/dsh-llm is up-to-date now」自动关闭 #23。
+
+上游 release notes（`dsh-v0.3.0-rc.3` / `rc.4` / `rc.5`）只列应用层变化：rc.3 默认启用
+CUA 插件并改进提醒与截图；rc.4 / rc.5 让 Bash / pwsh 可省略 `description`。本插件用到的面
+（`ctx.llm`、`agent/*` waterfall、`ctx.tools`、`ctx.agents`、remote 模型目录）在这些
+release notes 里没有改动。
+
+**验证**：在 rc.5 依赖树（69 个 `@deepseek-ai/dsh-*` 包全是 0.3.0-rc.5）上，
+`npm ci`、`npm run typecheck`、`npm run build`、`npm run test:coverage` 全绿：
+28 文件、550 测试、statements 77.14%、branches 74.8%、functions 77.11%、lines 78.99%。
+PR #26 合并后的 main CI run 51893932068（4a567e9）的 e2e success（当时 host pin 仍是
+0.3.0-rc.2）。改 pin 后以 main CI 的 e2e 为最终确认。
+
+**没做的**：本轮没有跑浏览器检查；插件源码没有改。`docs/MODELS*.md` 引用的
+`@deepseek-ai/dsh-llm-deepseek` / `dsh-tool-fs` 0.3.0-rc.2 数据没有用 rc.5 重新取证，
+保留为 2026-12-25 当时读取的来源。
+
 ## 明确不对齐（附理由）
 
 规范清单只有一处：**SPEC §16**（每条附理由，含上游开发流程约束这类非产品行为）。本审计不再
